@@ -27,4 +27,7 @@ npm run dev                 # http://localhost:3000
 
 `npm test` menjalankan test database di `TEST_DATABASE_URL` (harus database `*_test`, isinya dikosongkan setiap test).
 
-Deploy ke CloudPanel: lihat SPEC §9.
+## Production
+
+Panduan deploy ke CloudPanel, setup OpenWA, dan tes pasca-deploy: **[docs/DEPLOY.md](docs/DEPLOY.md)**.
+Update versi di server cukup `bash scripts/deploy.sh`. Status proses: `GET /api/health`.

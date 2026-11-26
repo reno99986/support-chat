@@ -10,7 +10,7 @@ const bodySchema = z.object({
 
 export default defineEventHandler(async (event) => {
   const { username, password } = await readBodyAs(event, bodySchema)
-  const ip = getRequestIP(event, { xForwardedFor: true }) ?? 'unknown'
+  const ip = getClientIp(event)
   const key = `${ip}:${username}`
 
   if (loginLimiter.isBlocked(key)) {

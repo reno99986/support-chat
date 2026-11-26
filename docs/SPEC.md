@@ -371,28 +371,21 @@ Vue 3 + Nuxt (`ssr: false`). Library komponen: **Nuxt UI** (Tailwind), supaya ce
 
 ## 9. Deploy (CloudPanel)
 
-1. **Database:** buat database + user MySQL lewat CloudPanel.
-2. **Site:** tambah site **Node.js** dengan domain `support.inotive.my.id`, port aplikasi `3000`, lalu aktifkan SSL Let's Encrypt.
-3. **Kode:** clone repo ke direktori site, lalu `npm ci && npm run build`.
-4. **Env** (`.env` di direktori site):
-   ```env
-   NUXT_APP_SECRET=<acak ≥32 karakter>
-   NUXT_DATABASE_URL=mysql://user:pass@127.0.0.1:3306/supportchat
-   NUXT_OPENWA_BASE_URL=https://wa.inotive.my.id/api
-   NUXT_OPENWA_API_KEY=<API key OPERATOR>
-   NUXT_OPENWA_SESSION=<session ID / UUID>
-   NUXT_OPENWA_WEBHOOK_SECRET=<sama dengan secret webhook di OpenWA>
-   NUXT_STORAGE_DIR=/home/<site-user>/supportchat-storage
-   ```
-5. **Migrasi:** `npm run db:migrate` (`drizzle-kit migrate`).
-6. **Admin pertama:** `npm run seed:admin -- --username admin --name "Admin"` (password diminta secara interaktif).
-7. **Jalankan:** PM2 `pm2 start .output/server/index.mjs --name supportchat`, lalu `pm2 save`.
-8. **OpenWA:** jalankan checklist §4.1.
-9. **Backup:** ikutkan database MySQL dan folder `NUXT_STORAGE_DIR` ke backup CloudPanel.
+Langkah lengkap ada di **[DEPLOY.md](DEPLOY.md)**. Ringkasnya:
 
-**Update versi:** `git pull && npm ci && npm run build && npm run db:migrate && pm2 restart supportchat`
+1. CloudPanel: buat database MySQL dan site **Node.js** `support.inotive.my.id` (Node 22/24, App Port 3000), SSL Let's Encrypt. Di vhost tambahkan `client_max_body_size` dan blok `location /api/events` tanpa buffering.
+2. Taruh kode di folder site (git clone atau rsync), isi `.env` dari `.env.example` (`HOST=127.0.0.1`, `PORT`, `NUXT_*`).
+3. `bash scripts/deploy.sh`: `npm ci` → build → migrasi → PM2 (`ecosystem.config.cjs`, satu instance, `.env` dibaca lewat `node --env-file`) → cek `GET /api/health`.
+4. `npm run seed:admin` untuk admin pertama; cron `@reboot pm2 resurrect`.
+5. Checklist OpenWA §4.1, lalu tes pasca-deploy (DEPLOY.md §7).
+
+**Update versi:** `bash scripts/deploy.sh`.
+
+**Backup:** database + folder `NUXT_STORAGE_DIR` + salinan `.env`.
 
 **Batasan:** hanya **satu instance**, karena event bus SSE ada di memori proses. Ini cukup untuk skala puluhan staff.
+
+**IP klien:** aplikasi hanya listen di `127.0.0.1` di belakang nginx. Pembatas login memakai entri **terakhir** `X-Forwarded-For` (yang ditambahkan nginx), bukan entri pertama yang bisa dipalsukan klien.
 
 ---
 
