@@ -3,6 +3,7 @@ import type { Db } from '../db/client'
 import { conversations } from '../db/schema'
 import { bus } from './bus'
 import type { IngestTask } from './ingest'
+import { enqueueInboundAttachment } from './media'
 import type { OpenwaClient } from './openwa'
 
 // Satu percobaan ambil nama grup per 10 menit per grup, supaya OpenWA tidak dibanjiri request
@@ -11,9 +12,18 @@ const GROUP_TITLE_RETRY_MS = 10 * 60 * 1000
 const lastGroupTitleAttempt = new Map<string, number>()
 
 /** Menjalankan pekerjaan lanjutan dari ingest. Error dicatat, tidak dilempar. */
-export async function runIngestTasks(db: Db, openwa: OpenwaClient, tasks: IngestTask[]): Promise<void> {
+export async function runIngestTasks(
+  db: Db,
+  openwa: OpenwaClient,
+  storageDir: string,
+  tasks: IngestTask[],
+): Promise<void> {
   for (const task of tasks) {
     try {
+      if (task.type === 'downloadMedia') {
+        await enqueueInboundAttachment({ db, openwa, storageDir }, task.attachmentId, task.inlineBase64)
+        continue
+      }
       if (task.type === 'fetchGroupTitle') {
         const last = lastGroupTitleAttempt.get(task.chatId) ?? 0
         if (Date.now() - last < GROUP_TITLE_RETRY_MS) continue
@@ -29,7 +39,7 @@ export async function runIngestTasks(db: Db, openwa: OpenwaClient, tasks: Ingest
         }
       }
     } catch (err) {
-      console.warn(`[tasks] ${task.type} gagal untuk percakapan ${task.conversationId}:`, (err as Error).message)
+      console.warn(`[tasks] ${task.type} gagal:`, (err as Error).message)
     }
   }
 }

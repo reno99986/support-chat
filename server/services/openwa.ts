@@ -40,6 +40,25 @@ export function createOpenwaClient(config: OpenwaConfig) {
     getSession: () => request<OpenwaSessionInfo>(`/sessions/${session}`),
     sendText: (input: { chatId: string; text: string; quotedMessageId?: string }) =>
       request<OpenwaSendResult>(`/sessions/${session}/messages/send-text`, { method: 'POST', body: input }),
+    sendMedia: (
+      kind: 'image' | 'video' | 'audio' | 'document',
+      input: {
+        chatId: string
+        base64: string
+        mimetype: string
+        filename?: string
+        caption?: string
+        quotedMessageId?: string
+      },
+    ) => request<OpenwaSendResult>(`/sessions/${session}/messages/send-${kind}`, { method: 'POST', body: input, timeout: 120_000 }),
+    /** Unduh media pesan yang tersimpan di OpenWA. 404 berarti tidak ada yang tersimpan. */
+    downloadMedia: async (chatId: string, messageId: string): Promise<Buffer> => {
+      const data = await request<ArrayBuffer>(
+        `/sessions/${session}/messages/${encodeURIComponent(chatId)}/${encodeURIComponent(messageId)}/media`,
+        { responseType: 'arrayBuffer', timeout: 120_000 } as unknown as FetchOptions<'json'>,
+      )
+      return Buffer.from(data)
+    },
     getGroupInfo: (groupId: string) =>
       request<OpenwaGroupInfo>(`/sessions/${session}/groups/${encodeURIComponent(groupId)}`),
   }

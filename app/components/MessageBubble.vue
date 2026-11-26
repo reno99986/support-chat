@@ -88,15 +88,7 @@ function previewFor(type: string) {
         <UIcon name="i-lucide-ban" class="size-3.5" /> Pesan ini dihapus
       </div>
       <template v-else>
-        <div
-          v-for="a in m.attachments"
-          :key="a.id"
-          class="mb-1 flex items-center gap-2 rounded bg-default/60 px-2 py-1.5 text-sm"
-        >
-          <UIcon name="i-lucide-paperclip" class="size-4 shrink-0" />
-          <span class="truncate">{{ a.filename ?? a.mimetype }}</span>
-          <span v-if="a.sizeBytes" class="text-xs text-muted shrink-0">{{ formatBytes(a.sizeBytes) }}</span>
-        </div>
+        <AttachmentView v-for="a in m.attachments" :key="a.id" :attachment="a" :type="m.type" />
         <div v-if="placeholder && !m.attachments.length" class="text-sm text-muted">{{ placeholder }}</div>
         <div v-if="m.body" class="text-sm whitespace-pre-wrap break-words">{{ m.body }}</div>
       </template>

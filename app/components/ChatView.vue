@@ -14,6 +14,24 @@ const scroller = ref<HTMLElement | null>(null)
 const replyTo = ref<ChatMessage | null>(null)
 const updatingStatus = ref(false)
 const toast = useToast()
+const composer = ref<{ setFile: (f: File | null) => void } | null>(null)
+const dragging = ref(false)
+let dragDepth = 0
+function onDragEnter(e: DragEvent) {
+  if (!e.dataTransfer?.types.includes('Files')) return
+  dragDepth++
+  dragging.value = true
+}
+function onDragLeave() {
+  dragDepth = Math.max(0, dragDepth - 1)
+  if (!dragDepth) dragging.value = false
+}
+function onDrop(e: DragEvent) {
+  dragDepth = 0
+  dragging.value = false
+  const f = e.dataTransfer?.files?.[0]
+  if (f) composer.value?.setFile(f)
+}
 
 const { user } = useUserSession()
 const realtime = useRealtime()
@@ -76,6 +94,7 @@ function isNearBottom() {
 }
 
 async function scrollToBottom() {
+  stickToBottom = true
   await nextTick()
   if (scroller.value) scroller.value.scrollTop = scroller.value.scrollHeight
 }
@@ -145,8 +164,14 @@ async function loadOlder() {
   }
 }
 
+// Gambar/video dimuat belakangan dan menambah tinggi konten; kalau user sedang di bawah, tetap di bawah.
+let stickToBottom = true
 function onScroll() {
+  stickToBottom = isNearBottom()
   if (scroller.value && scroller.value.scrollTop < 80) loadOlder()
+}
+function onMediaLoad() {
+  if (stickToBottom && scroller.value) scroller.value.scrollTop = scroller.value.scrollHeight
 }
 
 // --- realtime ---------------------------------------------------------------------------------------
@@ -231,7 +256,22 @@ onBeforeUnmount(() => clearTimeout(fetchTimer))
 </script>
 
 <template>
-  <div class="flex flex-col h-full min-h-0">
+  <div
+    class="relative flex flex-col h-full min-h-0"
+    @dragenter.prevent="onDragEnter"
+    @dragover.prevent
+    @dragleave="onDragLeave"
+    @drop.prevent="onDrop"
+  >
+    <div
+      v-if="dragging"
+      class="absolute inset-0 z-20 flex items-center justify-center bg-default/80 border-2 border-dashed border-primary rounded pointer-events-none"
+    >
+      <div class="text-center text-primary">
+        <UIcon name="i-lucide-upload" class="size-8" />
+        <p class="text-sm font-medium">Lepaskan untuk melampirkan</p>
+      </div>
+    </div>
     <div class="flex items-center gap-3 px-3 h-14 border-b border-default shrink-0">
       <UButton
         class="md:hidden"
@@ -265,7 +305,13 @@ onBeforeUnmount(() => clearTimeout(fetchTimer))
       </template>
     </div>
 
-    <div ref="scroller" class="flex-1 overflow-y-auto px-3 sm:px-6 py-4 bg-muted/40" @scroll.passive="onScroll">
+    <div
+      ref="scroller"
+      class="flex-1 overflow-y-auto px-3 sm:px-6 py-4 bg-muted/40"
+      @scroll.passive="onScroll"
+      @load.capture="onMediaLoad"
+      @loadedmetadata.capture="onMediaLoad"
+    >
       <div v-if="loading" class="text-center text-muted text-sm py-6">Memuat…</div>
       <div v-else-if="error" class="text-center text-error text-sm py-6">{{ error }}</div>
       <template v-else>
@@ -289,6 +335,7 @@ onBeforeUnmount(() => clearTimeout(fetchTimer))
 
     <MessageComposer
       v-if="conversation"
+      ref="composer"
       :conversation-id="conversationId"
       :reply-to="replyTo"
       @sent="onSent"

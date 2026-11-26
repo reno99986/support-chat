@@ -57,7 +57,7 @@ export default defineEventHandler(async (event) => {
   }
 
   for (const e of result.events) bus.publish(e)
-  if (result.tasks.length) event.waitUntil(runIngestTasks(db, useOpenwa(), result.tasks))
+  if (result.tasks.length) event.waitUntil(runIngestTasks(db, useOpenwa(), useRuntimeConfig().storageDir, result.tasks))
 
   return { ok: true, handled: result.handled }
 })

@@ -83,3 +83,11 @@ export interface WaStatus {
   reason: string | null
   updatedAt: string | null
 }
+
+export interface Features {
+  groups: boolean
+  notes: boolean
+  canned_responses: boolean
+  notifications: boolean
+  auto_reply: boolean
+}

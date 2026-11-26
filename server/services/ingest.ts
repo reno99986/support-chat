@@ -22,7 +22,9 @@ export interface WebhookEnvelope {
 }
 
 /** Pekerjaan lambat yang dijalankan setelah webhook dibalas. */
-export type IngestTask = { type: 'fetchGroupTitle'; conversationId: number; chatId: string }
+export type IngestTask =
+  | { type: 'fetchGroupTitle'; conversationId: number; chatId: string }
+  | { type: 'downloadMedia'; attachmentId: number; inlineBase64?: string }
 
 export interface IngestResult {
   handled: boolean
@@ -234,6 +236,8 @@ async function handleMessage(db: Db, data: WaMessage, opts: IngestOptions): Prom
       })
     }
 
+    const events: BusEvent[] = []
+    const tasks: IngestTask[] = []
     const conv = await findOrCreateConversation(tx, chatId, {
       type: isGroup ? 'group' : 'individual',
       contactId,
@@ -254,16 +258,22 @@ async function handleMessage(db: Db, data: WaMessage, opts: IngestOptions): Prom
       waTimestamp: at,
     })
 
-    const events: BusEvent[] = []
-    const tasks: IngestTask[] = []
     if (msg.created) {
       if (hasMedia) {
-        await tx.insert(attachments).values({
-          messageId: msg.id,
-          mimetype: truncate(str(data.media?.mimetype) ?? 'application/octet-stream', 127)!,
-          filename: truncate(str(data.media?.filename), 255),
-          sizeBytes: typeof data.media?.sizeBytes === 'number' ? data.media.sizeBytes : null,
-          status: 'pending',
+        const [att] = await tx
+          .insert(attachments)
+          .values({
+            messageId: msg.id,
+            mimetype: truncate(str(data.media?.mimetype) ?? 'application/octet-stream', 127)!,
+            filename: truncate(str(data.media?.filename), 255),
+            sizeBytes: typeof data.media?.sizeBytes === 'number' ? data.media.sizeBytes : null,
+            status: 'pending',
+          })
+          .$returningId()
+        tasks.push({
+          type: 'downloadMedia',
+          attachmentId: att!.id,
+          inlineBase64: data.media?.omitted ? undefined : str(data.media?.data),
         })
       }
       await bumpConversation(tx, conv.id, { at, direction, preview: previewFor(type, body) })

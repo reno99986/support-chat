@@ -1,15 +1,9 @@
 import { eq, inArray } from 'drizzle-orm'
-import type { WaStatus } from '../../shared/types/api'
+import type { Features, WaStatus } from '../../shared/types/api'
+
+export type { Features }
 import { settings } from '../db/schema'
 import type { Db } from '../db/client'
-
-export interface Features {
-  groups: boolean
-  notes: boolean
-  canned_responses: boolean
-  notifications: boolean
-  auto_reply: boolean
-}
 
 export type FeatureName = keyof Features
 
