@@ -1,0 +1,27 @@
+# SupportChat
+
+Inbox WhatsApp bersama untuk tim support, di atas OpenWA. Spesifikasi lengkap: [docs/SPEC.md](docs/SPEC.md).
+
+## Development
+
+Butuh Node 22 atau 24 LTS dan MySQL/MariaDB.
+
+```bash
+cp .env.example .env        # isi NUXT_APP_SECRET dan NUXT_DATABASE_URL
+npm install
+npm run db:migrate          # buat tabel
+npm run seed:admin -- --username admin --name "Admin"
+npm run dev                 # http://localhost:3000
+```
+
+| Perintah | Fungsi |
+|---|---|
+| `npm run dev` | Dev server dengan hot reload |
+| `npm run build` / `npm start` | Build production / jalankan hasil build |
+| `npm test` | Unit test (vitest) |
+| `npm run typecheck` | Cek tipe TypeScript |
+| `npm run db:generate` | Buat file migrasi baru setelah mengubah `server/db/schema.ts` |
+| `npm run db:migrate` | Jalankan migrasi |
+| `npm run seed:admin` | Buat admin atau reset password admin |
+
+Deploy ke CloudPanel: lihat SPEC §9.

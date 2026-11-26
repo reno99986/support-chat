@@ -1,0 +1,36 @@
+{
+  "name": "supportchat",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "nuxt dev",
+    "build": "nuxt build",
+    "start": "node .output/server/index.mjs",
+    "preview": "nuxt preview",
+    "postinstall": "nuxt prepare",
+    "typecheck": "nuxt typecheck",
+    "test": "vitest run",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "tsx --env-file-if-exists=.env scripts/migrate.ts",
+    "seed:admin": "tsx --env-file-if-exists=.env scripts/seed-admin.ts"
+  },
+  "dependencies": {
+    "@nuxt/ui": "^4.13.1",
+    "drizzle-orm": "^0.45.4",
+    "mysql2": "^3.24.6",
+    "nuxt": "~4.6.4",
+    "nuxt-auth-utils": "^0.6.2",
+    "tailwindcss": "^4.3.5",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "drizzle-kit": "^0.31.11",
+    "tsx": "^4.23.15",
+    "typescript": "~5.9.3",
+    "vitest": "^4.1.12",
+    "vue-tsc": "^3.3.14"
+  }
+}
