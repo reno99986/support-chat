@@ -14,7 +14,7 @@ const querySchema = z.object({
 export default defineEventHandler(async (event) => {
   await requireUser(event)
   const id = getIdParam(event)
-  const { before, ids } = await getValidatedQuery(event, querySchema.parse)
+  const { before, ids } = getQueryAs(event, querySchema)
   const db = useDb()
   if (!(await getConversation(db, id))) throw createError({ statusCode: 404, message: 'Percakapan tidak ditemukan' })
   return listMessages(db, id, { before, ids })

@@ -14,7 +14,7 @@ const bodySchema = z
 export default defineEventHandler(async (event) => {
   await requireUser(event)
   const id = getIdParam(event)
-  const body = await readValidatedBody(event, bodySchema.parse)
+  const body = await readBodyAs(event, bodySchema)
   const db = useDb()
 
   const patch: Partial<typeof conversations.$inferInsert> = {}

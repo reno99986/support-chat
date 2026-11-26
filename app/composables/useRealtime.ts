@@ -10,7 +10,15 @@ const presence = ref<Record<number, PresenceUser[]>>({})
 let source: EventSource | null = null
 let everConnected = false
 
-const EVENTS = ['hello', 'message.created', 'message.updated', 'conversation.updated', 'presence', 'wa.status']
+const EVENTS = [
+  'hello',
+  'message.created',
+  'message.updated',
+  'conversation.updated',
+  'presence',
+  'wa.status',
+  'settings.updated',
+]
 
 function emit(type: string, data: unknown) {
   for (const h of handlers.get(type) ?? []) h(data)

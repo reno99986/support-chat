@@ -10,7 +10,7 @@ const bodySchema = z.object({
 export default defineEventHandler(async (event) => {
   await requireUser(event)
   const id = getIdParam(event)
-  const { displayName } = await readValidatedBody(event, bodySchema.parse)
+  const { displayName } = await readBodyAs(event, bodySchema)
   const db = useDb()
 
   const [res] = await db

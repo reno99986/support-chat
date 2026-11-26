@@ -6,7 +6,7 @@ interface Me {
   uploadMaxMb: number
 }
 
-/** Data user + pengaturan publik (feature flags, batas upload), dimuat sekali. */
+/** Data user + pengaturan publik (feature flags, batas upload), dimuat sekali lalu diperbarui realtime. */
 export function useMe() {
   const me = useState<Me | null>('me', () => null)
   const load = async (force = false) => {
@@ -14,5 +14,8 @@ export function useMe() {
     me.value = await $fetch<Me>('/api/auth/me')
     return me.value
   }
+  useRealtime().on('settings.updated', (d: { features: Features; uploadMaxMb: number }) => {
+    if (me.value) me.value = { ...me.value, features: d.features, uploadMaxMb: d.uploadMaxMb }
+  })
   return { me, load }
 }

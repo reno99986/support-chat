@@ -9,7 +9,7 @@ const bodySchema = z.object({
 })
 
 export default defineEventHandler(async (event) => {
-  const { username, password } = await readValidatedBody(event, bodySchema.parse)
+  const { username, password } = await readBodyAs(event, bodySchema)
   const ip = getRequestIP(event, { xForwardedFor: true }) ?? 'unknown'
   const key = `${ip}:${username}`
 

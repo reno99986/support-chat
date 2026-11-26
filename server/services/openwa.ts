@@ -38,6 +38,7 @@ export function createOpenwaClient(config: OpenwaConfig) {
 
   return {
     getSession: () => request<OpenwaSessionInfo>(`/sessions/${session}`),
+    getQr: () => request<{ qrCode: string; status: string }>(`/sessions/${session}/qr`),
     sendText: (input: { chatId: string; text: string; quotedMessageId?: string }) =>
       request<OpenwaSendResult>(`/sessions/${session}/messages/send-text`, { method: 'POST', body: input }),
     sendMedia: (

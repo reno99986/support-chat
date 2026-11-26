@@ -1,5 +1,6 @@
 <script setup lang="ts">
 const { user, clear } = useUserSession()
+const route = useRoute()
 
 async function logout() {
   await $fetch('/api/auth/logout', { method: 'POST' })
@@ -11,10 +12,20 @@ async function logout() {
 
 <template>
   <header class="flex items-center justify-between gap-4 border-b border-default px-4 h-14 shrink-0">
-    <NuxtLink to="/" class="flex items-center gap-2">
-      <UIcon name="i-lucide-messages-square" class="size-5 text-primary" />
-      <span class="font-semibold">SupportChat</span>
-    </NuxtLink>
+    <div class="flex items-center gap-4">
+      <NuxtLink to="/" class="flex items-center gap-2">
+        <UIcon name="i-lucide-messages-square" class="size-5 text-primary" />
+        <span class="font-semibold">SupportChat</span>
+      </NuxtLink>
+      <nav v-if="user?.role === 'admin'" class="flex items-center gap-1">
+        <UButton to="/" size="sm" :variant="route.path.startsWith('/admin') ? 'ghost' : 'soft'" color="neutral" icon="i-lucide-inbox">
+          <span class="hidden sm:inline">Inbox</span>
+        </UButton>
+        <UButton to="/admin" size="sm" :variant="route.path.startsWith('/admin') ? 'soft' : 'ghost'" color="neutral" icon="i-lucide-settings">
+          <span class="hidden sm:inline">Admin</span>
+        </UButton>
+      </nav>
+    </div>
     <div class="flex items-center gap-3">
       <span class="text-sm hidden sm:inline">{{ user?.name }}</span>
       <UBadge :color="user?.role === 'admin' ? 'primary' : 'neutral'" variant="subtle">

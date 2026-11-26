@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm'
 import type { H3Event } from 'h3'
 import type { User } from '#auth-utils'
 import { users } from '../db/schema'
+import { getPublicSettings, type FeatureName } from '../services/settings'
 
 // Status aktif & role dicek ulang ke DB (di-cache 30 detik) supaya user yang dinonaktifkan
 // atau diubah role-nya langsung terdampak, tanpa menunggu cookie kedaluwarsa.
@@ -46,4 +47,12 @@ export async function requireAdmin(event: H3Event): Promise<User> {
   const user = await requireUser(event)
   if (user.role !== 'admin') throw createError({ statusCode: 403, message: 'Khusus admin' })
   return user
+}
+
+/** Tolak request kalau fitur dimatikan admin (SPEC §3.2). */
+export async function requireFeature(event: H3Event, name: FeatureName): Promise<void> {
+  const { features } = await getPublicSettings(useDb())
+  if (!features[name]) {
+    throw createError({ statusCode: 403, message: 'Fitur ini sedang dinonaktifkan admin', data: { code: 'feature_disabled' } })
+  }
 }

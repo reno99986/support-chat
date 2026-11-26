@@ -91,3 +91,48 @@ export interface Features {
   notifications: boolean
   auto_reply: boolean
 }
+
+export interface UserRow {
+  id: number
+  name: string
+  username: string
+  role: 'admin' | 'staff'
+  isActive: boolean
+  lastSeenAt: string | null
+  createdAt: string
+}
+
+export type Weekday = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun'
+
+export interface TimeRange {
+  start: string // HH:mm
+  end: string // HH:mm
+}
+
+export interface BusinessHours {
+  timezone: string
+  days: Record<Weekday, TimeRange[]>
+}
+
+export interface AutoReplySettings {
+  message: string
+  cooldownHours: number
+  includeGroups: boolean
+}
+
+export interface AdminSettings {
+  features: Features
+  uploadMaxMb: number
+  businessHours: BusinessHours
+  autoReply: AutoReplySettings
+}
+
+export interface WaSessionStatus {
+  reachable: boolean
+  configured: boolean
+  status: string | null
+  phone: string | null
+  pushName: string | null
+  lastError: string | null
+  error: string | null
+}

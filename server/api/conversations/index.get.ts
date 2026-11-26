@@ -9,6 +9,6 @@ const querySchema = z.object({
 
 export default defineEventHandler(async (event) => {
   await requireUser(event)
-  const query = await getValidatedQuery(event, querySchema.parse)
+  const query = getQueryAs(event, querySchema)
   return listConversations(useDb(), query)
 })

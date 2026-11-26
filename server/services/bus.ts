@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events'
-import type { PresenceUser } from '../../shared/types/api'
+import type { Features, PresenceUser } from '../../shared/types/api'
 
 /** Event realtime yang dikirim ke browser lewat SSE (SPEC §6). */
 export type BusEvent =
@@ -8,6 +8,7 @@ export type BusEvent =
   | { type: 'conversation.updated'; conversationId: number }
   | { type: 'wa.status'; status: string; reason?: string }
   | { type: 'presence'; conversationId: number; users: PresenceUser[] }
+  | { type: 'settings.updated'; features: Features; uploadMaxMb: number }
 
 const emitter = new EventEmitter()
 emitter.setMaxListeners(0)
