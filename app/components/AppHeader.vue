@@ -3,6 +3,7 @@ const { user, clear } = useUserSession()
 
 async function logout() {
   await $fetch('/api/auth/logout', { method: 'POST' })
+  disconnectRealtime()
   await clear()
   await navigateTo('/login')
 }

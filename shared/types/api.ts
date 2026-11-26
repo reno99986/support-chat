@@ -69,3 +69,17 @@ export interface MessageListResponse {
   items: ChatMessage[]
   hasMore: boolean
 }
+
+export type PresenceState = 'viewing' | 'typing'
+
+export interface PresenceUser {
+  userId: number
+  name: string
+  state: PresenceState
+}
+
+export interface WaStatus {
+  status: string
+  reason: string | null
+  updatedAt: string | null
+}

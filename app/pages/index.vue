@@ -15,39 +15,25 @@ function back() {
   router.replace({ query: rest })
 }
 
-const list = ref<{ refresh: () => Promise<void> } | null>(null)
-const chat = ref<{ refresh: () => Promise<void> } | null>(null)
-
-// Sementara: polling setiap 10 detik. Diganti SSE realtime di milestone 3.
-let timer: ReturnType<typeof setInterval> | undefined
-onMounted(() => {
-  timer = setInterval(() => {
-    if (document.hidden) return
-    list.value?.refresh()
-    chat.value?.refresh()
-  }, 10_000)
-})
-onBeforeUnmount(() => clearInterval(timer))
 </script>
 
 <template>
   <div class="h-dvh flex flex-col">
     <AppHeader />
+    <WaStatusBanner />
     <div class="flex-1 flex min-h-0">
       <aside
         class="w-full md:w-80 lg:w-96 md:border-r border-default min-h-0"
         :class="selectedId ? 'hidden md:block' : 'block'"
       >
-        <ConversationList ref="list" :selected-id="selectedId" @select="select" />
+        <ConversationList :selected-id="selectedId" @select="select" />
       </aside>
       <main class="flex-1 min-w-0 min-h-0" :class="selectedId ? 'block' : 'hidden md:block'">
         <ChatView
           v-if="selectedId"
-          ref="chat"
           :key="selectedId"
           :conversation-id="selectedId"
           @back="back"
-          @read="list?.refresh()"
         />
         <div v-else class="h-full flex items-center justify-center text-muted text-sm">
           <div class="text-center">

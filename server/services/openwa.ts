@@ -11,6 +11,11 @@ export interface OpenwaGroupInfo {
   name?: string
 }
 
+export interface OpenwaSendResult {
+  messageId: string
+  timestamp?: number
+}
+
 export interface OpenwaSessionInfo {
   id: string
   name: string
@@ -33,9 +38,25 @@ export function createOpenwaClient(config: OpenwaConfig) {
 
   return {
     getSession: () => request<OpenwaSessionInfo>(`/sessions/${session}`),
+    sendText: (input: { chatId: string; text: string; quotedMessageId?: string }) =>
+      request<OpenwaSendResult>(`/sessions/${session}/messages/send-text`, { method: 'POST', body: input }),
     getGroupInfo: (groupId: string) =>
       request<OpenwaGroupInfo>(`/sessions/${session}/groups/${encodeURIComponent(groupId)}`),
   }
 }
 
 export type OpenwaClient = ReturnType<typeof createOpenwaClient>
+
+/** Pesan error OpenWA yang aman ditampilkan ke staff. */
+export function describeOpenwaError(err: unknown): { statusCode: number; message: string } {
+  const e = err as { status?: number; statusCode?: number; data?: { message?: string | string[] } }
+  const status = e.status ?? e.statusCode
+  if (!status) return { statusCode: 502, message: 'Tidak bisa menghubungi OpenWA' }
+  if (status === 401 || status === 403) return { statusCode: 502, message: 'API key OpenWA ditolak, hubungi admin' }
+  const detail = Array.isArray(e.data?.message) ? e.data.message.join(', ') : e.data?.message
+  if (status === 409 || status === 503 || (status === 400 && /not (started|ready)/i.test(detail ?? ''))) {
+    return { statusCode: 503, message: 'WhatsApp sedang tidak tersambung, coba lagi sebentar' }
+  }
+  if (status === 413) return { statusCode: 413, message: 'Pesan atau file terlalu besar' }
+  return { statusCode: 502, message: detail ? `OpenWA: ${detail}` : `OpenWA membalas error ${status}` }
+}

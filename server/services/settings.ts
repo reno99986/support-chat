@@ -1,4 +1,5 @@
-import { inArray } from 'drizzle-orm'
+import { eq, inArray } from 'drizzle-orm'
+import type { WaStatus } from '../../shared/types/api'
 import { settings } from '../db/schema'
 import type { Db } from '../db/client'
 
@@ -40,4 +41,10 @@ export async function getPublicSettings(db: Db): Promise<PublicSettings> {
     features: { ...DEFAULT_FEATURES, ...stored },
     uploadMaxMb: Number.isFinite(uploadMaxMb) && uploadMaxMb > 0 ? uploadMaxMb : DEFAULT_UPLOAD_MAX_MB,
   }
+}
+
+export async function getWaStatus(db: Db): Promise<WaStatus> {
+  const [row] = await db.select().from(settings).where(eq(settings.key, 'wa_status')).limit(1)
+  const v = (row?.value ?? {}) as Partial<WaStatus>
+  return { status: v.status ?? 'unknown', reason: v.reason ?? null, updatedAt: v.updatedAt ?? null }
 }

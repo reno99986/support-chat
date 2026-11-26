@@ -1,6 +1,11 @@
 <script setup lang="ts">
 import { refDebounced } from '@vueuse/core'
-import type { ConversationFilter, ConversationListResponse, ConversationSummary } from '#shared/types/api'
+import type {
+  ConversationDetail,
+  ConversationFilter,
+  ConversationListResponse,
+  ConversationSummary,
+} from '#shared/types/api'
 
 defineProps<{ selectedId: number | null }>()
 const emit = defineEmits<{ select: [id: number] }>()
@@ -60,7 +65,65 @@ watch([filter, debouncedSearch], () => {
   refresh()
 })
 onMounted(refresh)
-defineExpose({ refresh })
+
+// --- realtime ---------------------------------------------------------------------------------------
+const realtime = useRealtime()
+const { user } = useUserSession()
+
+function matchesFilter(c: ConversationSummary) {
+  switch (filter.value) {
+    case 'waiting':
+      return c.status === 'open' && c.lastMessageDirection === 'in'
+    case 'open':
+      return c.status === 'open'
+    case 'resolved':
+      return c.status === 'resolved'
+    case 'group':
+      return c.type === 'group'
+    default:
+      return true
+  }
+}
+
+function sortItems() {
+  items.value.sort(
+    (a, b) => (b.lastMessageAt ?? '').localeCompare(a.lastMessageAt ?? '') || b.id - a.id,
+  )
+}
+
+// Kumpulkan percakapan yang berubah, lalu perbarui item-nya tanpa memuat ulang seluruh daftar.
+const pending = new Set<number>()
+let timer: ReturnType<typeof setTimeout> | undefined
+async function flush() {
+  const ids = [...pending]
+  pending.clear()
+  if (debouncedSearch.value) return refresh() // hasil pencarian dihitung server
+  const details = await Promise.all(
+    ids.map((id) => $fetch<ConversationDetail>(`/api/conversations/${id}`).catch(() => null)),
+  )
+  for (const [i, detail] of details.entries()) {
+    const idx = items.value.findIndex((c) => c.id === ids[i])
+    if (!detail || !matchesFilter(detail)) {
+      if (idx >= 0) items.value.splice(idx, 1)
+      continue
+    }
+    const { contact: _contact, ...summary } = detail
+    if (idx >= 0) items.value[idx] = summary
+    else items.value.push(summary)
+  }
+  sortItems()
+}
+realtime.on('conversation.updated', (d: { conversationId: number }) => {
+  pending.add(d.conversationId)
+  clearTimeout(timer)
+  timer = setTimeout(flush, 150)
+})
+realtime.on('reconnect', refresh)
+onBeforeUnmount(() => clearTimeout(timer))
+
+function othersIn(id: number) {
+  return (realtime.presence.value[id] ?? []).filter((p) => p.userId !== user.value?.id)
+}
 
 function onScroll(e: Event) {
   const el = e.target as HTMLElement
@@ -118,11 +181,17 @@ function onScroll(e: Event) {
             </span>
           </div>
           <div class="flex items-center justify-between gap-2">
-            <span class="truncate text-sm text-muted">
+            <span v-if="othersIn(c.id).some((p) => p.state === 'typing')" class="truncate text-sm text-primary">
+              {{ othersIn(c.id).filter((p) => p.state === 'typing').map((p) => p.name).join(', ') }} mengetik…
+            </span>
+            <span v-else class="truncate text-sm text-muted">
               <UIcon v-if="c.lastMessageDirection === 'out'" name="i-lucide-reply" class="size-3.5 align-middle" />
               {{ c.lastMessagePreview }}
             </span>
             <div class="flex items-center gap-1 shrink-0">
+              <UTooltip v-if="othersIn(c.id).length" :text="`Dibuka: ${othersIn(c.id).map((p) => p.name).join(', ')}`">
+                <UIcon name="i-lucide-eye" class="size-3.5 text-primary" />
+              </UTooltip>
               <UBadge v-if="c.status === 'resolved'" size="sm" color="neutral" variant="subtle">Selesai</UBadge>
               <UBadge v-if="c.unreadCount" size="sm" color="primary">{{ c.unreadCount }}</UBadge>
             </div>

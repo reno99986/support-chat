@@ -2,6 +2,7 @@
 import type { ChatMessage } from '#shared/types/api'
 
 const props = defineProps<{ message: ChatMessage; isGroup: boolean }>()
+const emit = defineEmits<{ reply: [message: ChatMessage] }>()
 const m = computed(() => props.message)
 const out = computed(() => m.value.direction === 'out')
 
@@ -56,7 +57,17 @@ function previewFor(type: string) {
 </script>
 
 <template>
-  <div class="flex" :class="out ? 'justify-end' : 'justify-start'">
+  <div class="group flex items-center gap-1" :class="out ? 'justify-end' : 'justify-start'">
+    <UButton
+      v-if="out && m.waMessageId && !m.isRevoked"
+      class="opacity-0 group-hover:opacity-100 focus:opacity-100"
+      icon="i-lucide-reply"
+      size="xs"
+      color="neutral"
+      variant="ghost"
+      aria-label="Balas pesan ini"
+      @click="emit('reply', m)"
+    />
     <div
       class="relative max-w-[80%] sm:max-w-[65%] rounded-lg px-3 py-1.5 shadow-xs"
       :class="out ? 'bg-primary/15' : 'bg-elevated'"
@@ -109,5 +120,15 @@ function previewFor(type: string) {
         </span>
       </div>
     </div>
+    <UButton
+      v-if="!out && m.waMessageId && !m.isRevoked"
+      class="opacity-0 group-hover:opacity-100 focus:opacity-100"
+      icon="i-lucide-reply"
+      size="xs"
+      color="neutral"
+      variant="ghost"
+      aria-label="Balas pesan ini"
+      @click="emit('reply', m)"
+    />
   </div>
 </template>

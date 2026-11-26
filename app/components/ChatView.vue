@@ -2,7 +2,7 @@
 import type { ChatMessage, ConversationDetail, MessageListResponse } from '#shared/types/api'
 
 const props = defineProps<{ conversationId: number }>()
-const emit = defineEmits<{ back: []; read: [] }>()
+const emit = defineEmits<{ back: [] }>()
 
 const conversation = ref<ConversationDetail | null>(null)
 const items = ref<ChatMessage[]>([])
@@ -11,14 +11,65 @@ const loading = ref(true)
 const loadingOlder = ref(false)
 const error = ref('')
 const scroller = ref<HTMLElement | null>(null)
+const replyTo = ref<ChatMessage | null>(null)
+const updatingStatus = ref(false)
+const toast = useToast()
 
+const { user } = useUserSession()
+const realtime = useRealtime()
+
+const base = computed(() => `/api/conversations/${props.conversationId}`)
 const isGroup = computed(() => conversation.value?.type === 'group')
 const subtitle = computed(() => {
   const c = conversation.value
   if (!c) return ''
-  return c.type === 'group' ? 'Grup WhatsApp' : (c.phone ? `+${c.phone}` : c.chatId)
+  return c.type === 'group' ? 'Grup WhatsApp' : c.phone ? `+${c.phone}` : c.chatId
 })
 
+// --- presence ---------------------------------------------------------------------------------------
+const others = computed(() =>
+  (realtime.presence.value[props.conversationId] ?? []).filter((p) => p.userId !== user.value?.id),
+)
+const presenceText = computed(() => {
+  const typing = others.value.filter((p) => p.state === 'typing').map((p) => p.name)
+  if (typing.length) return `${typing.join(', ')} sedang mengetik…`
+  const viewing = others.value.map((p) => p.name)
+  return viewing.length ? `${viewing.join(', ')} sedang melihat` : ''
+})
+
+let typingUntil = 0
+function sendPresence(state: 'viewing' | 'typing' | 'idle') {
+  $fetch(`${base.value}/presence`, { method: 'POST', body: { state } }).catch(() => {})
+}
+function heartbeat() {
+  if (document.hidden) return
+  sendPresence(Date.now() < typingUntil ? 'typing' : 'viewing')
+}
+let lastTypingSent = 0
+function onTyping() {
+  typingUntil = Date.now() + 4_000
+  if (Date.now() - lastTypingSent > 3_000) {
+    lastTypingSent = Date.now()
+    sendPresence('typing')
+  }
+}
+let presenceTimer: ReturnType<typeof setInterval> | undefined
+function onVisibility() {
+  if (document.hidden) sendPresence('idle')
+  else heartbeat()
+}
+onMounted(() => {
+  heartbeat()
+  presenceTimer = setInterval(heartbeat, 5_000)
+  document.addEventListener('visibilitychange', onVisibility)
+})
+onBeforeUnmount(() => {
+  clearInterval(presenceTimer)
+  document.removeEventListener('visibilitychange', onVisibility)
+  sendPresence('idle')
+})
+
+// --- data -------------------------------------------------------------------------------------------
 function isNearBottom() {
   const el = scroller.value
   return !el || el.scrollHeight - el.scrollTop - el.clientHeight < 120
@@ -30,20 +81,26 @@ async function scrollToBottom() {
 }
 
 async function markRead() {
-  if (!conversation.value?.unreadCount) return
-  await $fetch(`/api/conversations/${props.conversationId}/read`, { method: 'POST' }).catch(() => {})
-  if (conversation.value) conversation.value.unreadCount = 0
-  emit('read')
+  if (!conversation.value?.unreadCount || document.hidden) return
+  conversation.value.unreadCount = 0
+  await $fetch(`${base.value}/read`, { method: 'POST' }).catch(() => {})
+}
+
+function merge(incoming: ChatMessage[]) {
+  const byId = new Map(items.value.map((m) => [m.id, m]))
+  for (const m of incoming) byId.set(m.id, m)
+  items.value = [...byId.values()].sort((a, b) => a.at.localeCompare(b.at) || a.id - b.id)
 }
 
 async function load() {
   loading.value = true
   error.value = ''
   items.value = []
+  replyTo.value = null
   try {
     const [detail, page] = await Promise.all([
-      $fetch<ConversationDetail>(`/api/conversations/${props.conversationId}`),
-      $fetch<MessageListResponse>(`/api/conversations/${props.conversationId}/messages`),
+      $fetch<ConversationDetail>(base.value),
+      $fetch<MessageListResponse>(`${base.value}/messages`),
     ])
     conversation.value = detail
     items.value = page.items
@@ -57,19 +114,15 @@ async function load() {
   }
 }
 
-/** Ambil halaman terbaru lalu gabungkan (dipakai polling sampai SSE tersedia di milestone 3). */
-async function refresh() {
-  if (loading.value) return
+async function refreshLatest() {
   const stick = isNearBottom()
   const [detail, page] = await Promise.all([
-    $fetch<ConversationDetail>(`/api/conversations/${props.conversationId}`),
-    $fetch<MessageListResponse>(`/api/conversations/${props.conversationId}/messages`),
+    $fetch<ConversationDetail>(base.value),
+    $fetch<MessageListResponse>(`${base.value}/messages`),
   ]).catch(() => [null, null] as const)
   if (!detail || !page) return
   conversation.value = detail
-  const byId = new Map(items.value.map((m) => [m.id, m]))
-  for (const m of page.items) byId.set(m.id, m)
-  items.value = [...byId.values()].sort((a, b) => a.at.localeCompare(b.at) || a.id - b.id)
+  merge(page.items)
   if (stick) await scrollToBottom()
   await markRead()
 }
@@ -80,7 +133,7 @@ async function loadOlder() {
   const el = scroller.value
   const prevHeight = el?.scrollHeight ?? 0
   try {
-    const page = await $fetch<MessageListResponse>(`/api/conversations/${props.conversationId}/messages`, {
+    const page = await $fetch<MessageListResponse>(`${base.value}/messages`, {
       query: { before: items.value[0]!.id },
     })
     items.value = [...page.items, ...items.value]
@@ -96,6 +149,72 @@ function onScroll() {
   if (scroller.value && scroller.value.scrollTop < 80) loadOlder()
 }
 
+// --- realtime ---------------------------------------------------------------------------------------
+// Kumpulkan id pesan dari beberapa event lalu ambil sekaligus.
+const pendingIds = new Set<number>()
+let fetchTimer: ReturnType<typeof setTimeout> | undefined
+function queueMessage(id: number) {
+  pendingIds.add(id)
+  clearTimeout(fetchTimer)
+  fetchTimer = setTimeout(async () => {
+    const ids = [...pendingIds]
+    pendingIds.clear()
+    const stick = isNearBottom()
+    const page = await $fetch<MessageListResponse>(`${base.value}/messages`, {
+      query: { ids: ids.join(',') },
+    }).catch(() => null)
+    if (!page) return
+    merge(page.items)
+    if (stick) await scrollToBottom()
+  }, 100)
+}
+
+realtime.on('message.created', (d: { conversationId: number; messageId: number }) => {
+  if (d.conversationId === props.conversationId) queueMessage(d.messageId)
+})
+realtime.on('message.updated', (d: { conversationId: number; messageId: number }) => {
+  if (d.conversationId === props.conversationId && items.value.some((m) => m.id === d.messageId)) {
+    queueMessage(d.messageId)
+  }
+})
+realtime.on('conversation.updated', async (d: { conversationId: number }) => {
+  if (d.conversationId !== props.conversationId) return
+  const detail = await $fetch<ConversationDetail>(base.value).catch(() => null)
+  if (!detail) return
+  conversation.value = detail
+  await markRead()
+})
+realtime.on('reconnect', () => {
+  if (!loading.value) refreshLatest()
+})
+
+// --- aksi -------------------------------------------------------------------------------------------
+async function onSent(message: ChatMessage) {
+  replyTo.value = null
+  typingUntil = 0
+  merge([message])
+  await scrollToBottom()
+  sendPresence('viewing')
+}
+
+async function toggleStatus() {
+  if (!conversation.value) return
+  const status = conversation.value.status === 'open' ? 'resolved' : 'open'
+  updatingStatus.value = true
+  try {
+    conversation.value = await $fetch<ConversationDetail>(base.value, { method: 'PATCH', body: { status } })
+    toast.add({
+      title: status === 'resolved' ? 'Ditandai selesai' : 'Dibuka kembali',
+      color: 'success',
+      duration: 2000,
+    })
+  } catch {
+    toast.add({ title: 'Gagal mengubah status', color: 'error' })
+  } finally {
+    updatingStatus.value = false
+  }
+}
+
 const groups = computed(() => {
   const out: { key: string; label: string; messages: ChatMessage[] }[] = []
   for (const m of items.value) {
@@ -108,7 +227,7 @@ const groups = computed(() => {
 })
 
 watch(() => props.conversationId, load, { immediate: true })
-defineExpose({ refresh })
+onBeforeUnmount(() => clearTimeout(fetchTimer))
 </script>
 
 <template>
@@ -127,13 +246,22 @@ defineExpose({ refresh })
           :text="isGroup ? undefined : initials(conversation.title)"
           :icon="isGroup ? 'i-lucide-users' : undefined"
         />
-        <div class="min-w-0">
+        <div class="min-w-0 flex-1">
           <div class="font-medium truncate">{{ conversation.title }}</div>
-          <div class="text-xs text-muted truncate">{{ subtitle }}</div>
+          <div class="text-xs truncate" :class="presenceText ? 'text-primary' : 'text-muted'">
+            {{ presenceText || subtitle }}
+          </div>
         </div>
-        <UBadge v-if="conversation.status === 'resolved'" class="ml-auto" color="neutral" variant="subtle">
-          Selesai
-        </UBadge>
+        <UButton
+          :icon="conversation.status === 'open' ? 'i-lucide-circle-check' : 'i-lucide-rotate-ccw'"
+          :color="conversation.status === 'open' ? 'primary' : 'neutral'"
+          variant="soft"
+          size="sm"
+          :loading="updatingStatus"
+          @click="toggleStatus"
+        >
+          <span class="hidden sm:inline">{{ conversation.status === 'open' ? 'Selesai' : 'Buka lagi' }}</span>
+        </UButton>
       </template>
     </div>
 
@@ -148,13 +276,24 @@ defineExpose({ refresh })
               {{ g.label }}
             </span>
           </div>
-          <MessageBubble v-for="m in g.messages" :key="m.id" :message="m" :is-group="isGroup" />
+          <MessageBubble
+            v-for="m in g.messages"
+            :key="m.id"
+            :message="m"
+            :is-group="isGroup"
+            @reply="replyTo = $event"
+          />
         </div>
       </template>
     </div>
 
-    <div class="border-t border-default px-4 py-3 text-sm text-muted text-center shrink-0">
-      Membalas dari web tersedia di milestone 3.
-    </div>
+    <MessageComposer
+      v-if="conversation"
+      :conversation-id="conversationId"
+      :reply-to="replyTo"
+      @sent="onSent"
+      @cancel-reply="replyTo = null"
+      @typing="onTyping"
+    />
   </div>
 </template>
