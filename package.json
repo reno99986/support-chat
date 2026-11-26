@@ -15,14 +15,17 @@
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx --env-file-if-exists=.env scripts/migrate.ts",
-    "seed:admin": "tsx --env-file-if-exists=.env scripts/seed-admin.ts"
+    "seed:admin": "tsx --env-file-if-exists=.env scripts/seed-admin.ts",
+    "simulate:webhook": "tsx --env-file-if-exists=.env scripts/simulate-webhook.ts"
   },
   "dependencies": {
     "@nuxt/ui": "^4.13.1",
+    "@vueuse/core": "^14.4.0",
     "drizzle-orm": "^0.45.4",
     "mysql2": "^3.24.6",
     "nuxt": "~4.6.4",
     "nuxt-auth-utils": "^0.6.2",
+    "ofetch": "^1.5.1",
     "tailwindcss": "^4.3.5",
     "zod": "^4.6.7"
   },

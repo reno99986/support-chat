@@ -1,0 +1,71 @@
+export type ConversationFilter = 'all' | 'waiting' | 'open' | 'resolved' | 'group'
+
+export interface ConversationSummary {
+  id: number
+  chatId: string
+  type: 'individual' | 'group'
+  title: string
+  phone: string | null
+  status: 'open' | 'resolved'
+  unreadCount: number
+  lastMessageAt: string | null
+  lastMessagePreview: string | null
+  lastMessageDirection: 'in' | 'out' | null
+}
+
+export interface ConversationListResponse {
+  items: ConversationSummary[]
+  nextCursor: string | null
+}
+
+export interface ContactInfo {
+  id: number
+  waId: string
+  phone: string | null
+  pushName: string | null
+  displayName: string | null
+}
+
+export interface ConversationDetail extends ConversationSummary {
+  contact: ContactInfo | null
+}
+
+export interface AttachmentInfo {
+  id: number
+  mimetype: string
+  filename: string | null
+  sizeBytes: number | null
+  status: 'pending' | 'stored' | 'failed' | 'too_large'
+}
+
+export interface QuotedMessage {
+  waMessageId: string
+  body: string | null
+  type: string
+  direction: 'in' | 'out'
+  senderName: string | null
+}
+
+export interface ChatMessage {
+  id: number
+  waMessageId: string | null
+  direction: 'in' | 'out'
+  source: 'customer' | 'staff' | 'phone' | 'auto_reply'
+  user: { id: number; name: string } | null
+  senderWaId: string | null
+  senderName: string | null
+  type: string
+  body: string | null
+  quoted: QuotedMessage | null
+  ackStatus: 'pending' | 'sent' | 'delivered' | 'read' | 'failed' | null
+  isRevoked: boolean
+  editedAt: string | null
+  reactions: Record<string, string> | null
+  at: string
+  attachments: AttachmentInfo[]
+}
+
+export interface MessageListResponse {
+  items: ChatMessage[]
+  hasMore: boolean
+}

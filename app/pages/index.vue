@@ -1,34 +1,61 @@
 <script setup lang="ts">
-const { user, clear } = useUserSession()
+const route = useRoute()
+const router = useRouter()
 
-async function logout() {
-  await $fetch('/api/auth/logout', { method: 'POST' })
-  await clear()
-  await navigateTo('/login')
+const selectedId = computed<number | null>(() => {
+  const id = Number(route.query.c)
+  return Number.isInteger(id) && id > 0 ? id : null
+})
+
+function select(id: number) {
+  router.replace({ query: { ...route.query, c: id } })
 }
+function back() {
+  const { c: _c, ...rest } = route.query
+  router.replace({ query: rest })
+}
+
+const list = ref<{ refresh: () => Promise<void> } | null>(null)
+const chat = ref<{ refresh: () => Promise<void> } | null>(null)
+
+// Sementara: polling setiap 10 detik. Diganti SSE realtime di milestone 3.
+let timer: ReturnType<typeof setInterval> | undefined
+onMounted(() => {
+  timer = setInterval(() => {
+    if (document.hidden) return
+    list.value?.refresh()
+    chat.value?.refresh()
+  }, 10_000)
+})
+onBeforeUnmount(() => clearInterval(timer))
 </script>
 
 <template>
-  <div class="min-h-dvh flex flex-col">
-    <header class="flex items-center justify-between gap-4 border-b border-default px-4 h-14">
-      <div class="flex items-center gap-2">
-        <UIcon name="i-lucide-messages-square" class="size-5 text-primary" />
-        <span class="font-semibold">SupportChat</span>
-      </div>
-      <div class="flex items-center gap-3">
-        <span class="text-sm">{{ user?.name }}</span>
-        <UBadge :color="user?.role === 'admin' ? 'primary' : 'neutral'" variant="subtle">
-          {{ user?.role === 'admin' ? 'Admin' : 'Staff' }}
-        </UBadge>
-        <UButton icon="i-lucide-log-out" color="neutral" variant="ghost" aria-label="Keluar" @click="logout" />
-      </div>
-    </header>
-
-    <main class="flex-1 flex items-center justify-center p-6 text-center text-muted">
-      <div>
-        <UIcon name="i-lucide-inbox" class="size-10 mb-2" />
-        <p>Inbox akan tersedia di milestone 2.</p>
-      </div>
-    </main>
+  <div class="h-dvh flex flex-col">
+    <AppHeader />
+    <div class="flex-1 flex min-h-0">
+      <aside
+        class="w-full md:w-80 lg:w-96 md:border-r border-default min-h-0"
+        :class="selectedId ? 'hidden md:block' : 'block'"
+      >
+        <ConversationList ref="list" :selected-id="selectedId" @select="select" />
+      </aside>
+      <main class="flex-1 min-w-0 min-h-0" :class="selectedId ? 'block' : 'hidden md:block'">
+        <ChatView
+          v-if="selectedId"
+          ref="chat"
+          :key="selectedId"
+          :conversation-id="selectedId"
+          @back="back"
+          @read="list?.refresh()"
+        />
+        <div v-else class="h-full flex items-center justify-center text-muted text-sm">
+          <div class="text-center">
+            <UIcon name="i-lucide-inbox" class="size-10 mb-2" />
+            <p>Pilih percakapan di sebelah kiri.</p>
+          </div>
+        </div>
+      </main>
+    </div>
   </div>
 </template>

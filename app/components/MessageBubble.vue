@@ -1,0 +1,113 @@
+<script setup lang="ts">
+import type { ChatMessage } from '#shared/types/api'
+
+const props = defineProps<{ message: ChatMessage; isGroup: boolean }>()
+const m = computed(() => props.message)
+const out = computed(() => m.value.direction === 'out')
+
+const sourceLabel = computed(() => {
+  if (!out.value) return null
+  if (m.value.source === 'staff') return m.value.user?.name ?? 'Staff'
+  if (m.value.source === 'auto_reply') return 'Auto-reply'
+  return 'dari HP'
+})
+
+const ack = computed(() => {
+  switch (m.value.ackStatus) {
+    case 'pending':
+      return { icon: 'i-lucide-clock', class: 'text-muted', label: 'Menunggu' }
+    case 'sent':
+      return { icon: 'i-lucide-check', class: 'text-muted', label: 'Terkirim' }
+    case 'delivered':
+      return { icon: 'i-lucide-check-check', class: 'text-muted', label: 'Diterima' }
+    case 'read':
+      return { icon: 'i-lucide-check-check', class: 'text-info', label: 'Dibaca' }
+    case 'failed':
+      return { icon: 'i-lucide-circle-alert', class: 'text-error', label: 'Gagal' }
+    default:
+      return null
+  }
+})
+
+const reactionList = computed(() => {
+  const counts = new Map<string, number>()
+  for (const emoji of Object.values(m.value.reactions ?? {})) counts.set(emoji, (counts.get(emoji) ?? 0) + 1)
+  return [...counts.entries()]
+})
+
+const placeholder = computed(() => (m.value.body ? null : previewFor(m.value.type)))
+
+function previewFor(type: string) {
+  const labels: Record<string, string> = {
+    image: '📷 Foto',
+    video: '🎬 Video',
+    audio: '🎵 Audio',
+    voice: '🎤 Pesan suara',
+    ptt: '🎤 Pesan suara',
+    document: '📄 Dokumen',
+    sticker: '🏷️ Stiker',
+    location: '📍 Lokasi',
+    contact: '👤 Kontak',
+    poll: '📊 Polling',
+    call: '📞 Panggilan',
+  }
+  return labels[type] ?? null
+}
+</script>
+
+<template>
+  <div class="flex" :class="out ? 'justify-end' : 'justify-start'">
+    <div
+      class="relative max-w-[80%] sm:max-w-[65%] rounded-lg px-3 py-1.5 shadow-xs"
+      :class="out ? 'bg-primary/15' : 'bg-elevated'"
+    >
+      <div v-if="isGroup && !out" class="text-xs font-medium text-primary mb-0.5 truncate">
+        {{ m.senderName ?? m.senderWaId }}
+      </div>
+
+      <div
+        v-if="m.quoted"
+        class="mb-1 border-l-2 border-primary/60 bg-default/50 rounded px-2 py-1 text-xs text-muted line-clamp-2"
+      >
+        <span class="font-medium">{{ m.quoted.direction === 'out' ? 'Kita' : (m.quoted.senderName ?? 'Pelanggan') }}:</span>
+        {{ m.quoted.body ?? previewFor(m.quoted.type) ?? '(pesan)' }}
+      </div>
+
+      <div v-if="m.isRevoked" class="italic text-muted text-sm flex items-center gap-1">
+        <UIcon name="i-lucide-ban" class="size-3.5" /> Pesan ini dihapus
+      </div>
+      <template v-else>
+        <div
+          v-for="a in m.attachments"
+          :key="a.id"
+          class="mb-1 flex items-center gap-2 rounded bg-default/60 px-2 py-1.5 text-sm"
+        >
+          <UIcon name="i-lucide-paperclip" class="size-4 shrink-0" />
+          <span class="truncate">{{ a.filename ?? a.mimetype }}</span>
+          <span v-if="a.sizeBytes" class="text-xs text-muted shrink-0">{{ formatBytes(a.sizeBytes) }}</span>
+        </div>
+        <div v-if="placeholder && !m.attachments.length" class="text-sm text-muted">{{ placeholder }}</div>
+        <div v-if="m.body" class="text-sm whitespace-pre-wrap break-words">{{ m.body }}</div>
+      </template>
+
+      <div class="flex items-center justify-end gap-1 mt-0.5 text-[11px] text-muted">
+        <span v-if="sourceLabel" class="truncate max-w-40">{{ sourceLabel }} ·</span>
+        <span v-if="m.editedAt && !m.isRevoked">diedit ·</span>
+        <span>{{ formatTime(m.at) }}</span>
+        <UTooltip v-if="out && ack" :text="ack.label">
+          <UIcon :name="ack.icon" class="size-3.5" :class="ack.class" />
+        </UTooltip>
+      </div>
+
+      <div v-if="reactionList.length" class="absolute -bottom-3 flex gap-0.5" :class="out ? 'right-2' : 'left-2'">
+        <span
+          v-for="[emoji, count] in reactionList"
+          :key="emoji"
+          class="rounded-full bg-default border border-default px-1.5 text-xs leading-5"
+        >
+          {{ emoji }}<span v-if="count > 1" class="text-muted"> {{ count }}</span>
+        </span>
+      </div>
+    </div>
+  </div>
+</template>

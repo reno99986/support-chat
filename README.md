@@ -23,5 +23,8 @@ npm run dev                 # http://localhost:3000
 | `npm run db:generate` | Buat file migrasi baru setelah mengubah `server/db/schema.ts` |
 | `npm run db:migrate` | Jalankan migrasi |
 | `npm run seed:admin` | Buat admin atau reset password admin |
+| `npm run simulate:webhook` | Kirim contoh event OpenWA (bertanda tangan) ke server lokal. Butuh `NUXT_OPENWA_SESSION` dan `NUXT_OPENWA_WEBHOOK_SECRET` di `.env`. Tambahkan `-- --url http://localhost:3999` untuk port lain. |
+
+`npm test` menjalankan test database di `TEST_DATABASE_URL` (harus database `*_test`, isinya dikosongkan setiap test).
 
 Deploy ke CloudPanel: lihat SPEC §9.
