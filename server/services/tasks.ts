@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm'
 import type { Db } from '../db/client'
 import { conversations } from '../db/schema'
 import { bus } from './bus'
+import { maybeSendAutoReply } from './autoreply'
 import type { IngestTask } from './ingest'
 import { enqueueInboundAttachment } from './media'
 import type { OpenwaClient } from './openwa'
@@ -22,6 +23,10 @@ export async function runIngestTasks(
     try {
       if (task.type === 'downloadMedia') {
         await enqueueInboundAttachment({ db, openwa, storageDir }, task.attachmentId, task.inlineBase64)
+        continue
+      }
+      if (task.type === 'autoReply') {
+        await maybeSendAutoReply({ db, openwa }, task)
         continue
       }
       if (task.type === 'fetchGroupTitle') {

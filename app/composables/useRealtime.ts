@@ -18,6 +18,8 @@ const EVENTS = [
   'presence',
   'wa.status',
   'settings.updated',
+  'notes.changed',
+  'canned.changed',
 ]
 
 function emit(type: string, data: unknown) {

@@ -112,6 +112,7 @@ Disimpan di `settings.features` dan diubah di halaman **Admin → Pengaturan**. 
 - **Grup:** default tidak dikirim ke grup (opsi `auto_reply.include_groups`).
 - **Isi:** teks bebas yang diatur admin, dengan placeholder `{nama}` dan `{jam_buka}` (jam buka berikutnya).
 - Pesan auto-reply tercatat dengan `source = auto_reply`.
+- **Pengaman:** klaim cooldown dilakukan dengan satu `UPDATE` bersyarat, jadi webhook yang datang bersamaan hanya menghasilkan satu balasan. Kalau pengiriman ke OpenWA gagal, klaim dikembalikan. Pesan yang lebih tua dari 10 menit (mis. sinkron riwayat setelah reconnect) tidak dibalas. `{nama}` jatuh ke "Kak" kalau nama tidak diketahui; `{jam_buka}` berbentuk "hari ini/besok/Senin pukul 08:00".
 
 ---
 
@@ -297,8 +298,9 @@ Semua endpoint di bawah `/api` wajib login (cookie session), kecuali `/api/auth/
 |---|---|---|---|
 | GET/POST | `/api/conversations/:id/notes` | `notes` | |
 | DELETE | `/api/notes/:id` | `notes` | Penulis catatan atau admin |
-| GET | `/api/canned-responses` | `canned_responses` | Semua user |
-| POST/PATCH/DELETE | `/api/canned-responses[/:id]` | `canned_responses` | Admin |
+| GET | `/api/canned-responses` | `canned_responses` | Semua user. Admin tetap bisa membaca walau flag mati (untuk menyiapkan template). |
+| POST/PATCH/DELETE | `/api/canned-responses[/:id]` | – | Admin. `{ shortcut, title, body }`; placeholder `{nama}` diisi di composer. |
+| GET | `/api/conversations/unread` | – | `{ conversations }`: jumlah percakapan belum dibaca, untuk judul tab browser |
 
 ### Admin
 | Method | Path | Keterangan |
@@ -317,10 +319,11 @@ Semua endpoint di bawah `/api` wajib login (cookie session), kecuali `/api/auth/
 
 | Event | Payload |
 |---|---|
-| `message.created` | pesan lengkap + conversationId |
-| `message.updated` | ack, revoked, edited, reactions, status attachment |
+| `message.created` | `{ conversationId, messageId, direction? }`; client mengambil pesannya lewat `?ids=` |
+| `message.updated` | `{ conversationId, messageId }` (ack, revoked, edited, reactions, status attachment) |
 | `conversation.updated` | ringkasan untuk item inbox |
-| `note.created` / `note.deleted` | |
+| `notes.changed` | `{ conversationId }` (catatan ditambah/dihapus) |
+| `canned.changed` | template balasan berubah |
 | `presence` | `{ conversationId, userId, name, state }` |
 | `wa.status` | `{ status, reason? }` |
 | `settings.updated` | features & limit terbaru |

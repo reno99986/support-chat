@@ -1,6 +1,8 @@
 <script setup lang="ts">
 const { user, clear } = useUserSession()
 const route = useRoute()
+const { load: loadMe } = useMe()
+onMounted(() => loadMe().catch(() => {}))
 
 async function logout() {
   await $fetch('/api/auth/logout', { method: 'POST' })
@@ -27,6 +29,7 @@ async function logout() {
       </nav>
     </div>
     <div class="flex items-center gap-3">
+      <NotificationMenu />
       <span class="text-sm hidden sm:inline">{{ user?.name }}</span>
       <UBadge :color="user?.role === 'admin' ? 'primary' : 'neutral'" variant="subtle">
         {{ user?.role === 'admin' ? 'Admin' : 'Staff' }}

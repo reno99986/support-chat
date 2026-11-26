@@ -136,3 +136,19 @@ export interface WaSessionStatus {
   lastError: string | null
   error: string | null
 }
+
+export interface NoteItem {
+  id: number
+  conversationId: number
+  body: string
+  user: { id: number; name: string }
+  createdAt: string
+}
+
+export interface CannedResponse {
+  id: number
+  shortcut: string
+  title: string
+  body: string
+  updatedAt: string
+}

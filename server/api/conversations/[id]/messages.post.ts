@@ -45,7 +45,7 @@ export default defineEventHandler(async (event) => {
     at: sent.timestamp ? new Date(sent.timestamp * 1000) : new Date(),
   })
 
-  bus.publish({ type: msg.created ? 'message.created' : 'message.updated', conversationId: conv.id, messageId: msg.id })
+  bus.publish({ type: msg.created ? 'message.created' : 'message.updated', conversationId: conv.id, messageId: msg.id, direction: 'out' })
   bus.publish({ type: 'conversation.updated', conversationId: conv.id })
 
   const { items } = await listMessages(db, conv.id, { ids: [msg.id] })

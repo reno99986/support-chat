@@ -88,7 +88,7 @@ export default defineEventHandler(async (event) => {
   if (existing) await db.update(attachments).set(stored).where(eq(attachments.id, existing.id))
   else await db.insert(attachments).values({ messageId: msg.id, ...stored })
 
-  bus.publish({ type: msg.created ? 'message.created' : 'message.updated', conversationId: conv.id, messageId: msg.id })
+  bus.publish({ type: msg.created ? 'message.created' : 'message.updated', conversationId: conv.id, messageId: msg.id, direction: 'out' })
   bus.publish({ type: 'conversation.updated', conversationId: conv.id })
 
   const { items } = await listMessages(db, conv.id, { ids: [msg.id] })

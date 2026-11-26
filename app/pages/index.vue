@@ -10,6 +10,8 @@ const selectedId = computed<number | null>(() => {
 function select(id: number) {
   router.replace({ query: { ...route.query, c: id } })
 }
+useInboxNotifier({ selectedId, select })
+
 function back() {
   const { c: _c, ...rest } = route.query
   router.replace({ query: rest })

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 const tabs = [
   { to: '/admin/users', label: 'Akun', icon: 'i-lucide-users' },
+  { to: '/admin/templates', label: 'Template', icon: 'i-lucide-zap' },
   { to: '/admin/settings', label: 'Pengaturan', icon: 'i-lucide-sliders-horizontal' },
   { to: '/admin/whatsapp', label: 'WhatsApp', icon: 'i-lucide-smartphone' },
 ]

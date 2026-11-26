@@ -3,12 +3,14 @@ import type { Features, PresenceUser } from '../../shared/types/api'
 
 /** Event realtime yang dikirim ke browser lewat SSE (SPEC §6). */
 export type BusEvent =
-  | { type: 'message.created'; conversationId: number; messageId: number }
-  | { type: 'message.updated'; conversationId: number; messageId: number }
+  | { type: 'message.created'; conversationId: number; messageId: number; direction?: 'in' | 'out' }
+  | { type: 'message.updated'; conversationId: number; messageId: number; direction?: 'in' | 'out' }
   | { type: 'conversation.updated'; conversationId: number }
   | { type: 'wa.status'; status: string; reason?: string }
   | { type: 'presence'; conversationId: number; users: PresenceUser[] }
   | { type: 'settings.updated'; features: Features; uploadMaxMb: number }
+  | { type: 'notes.changed'; conversationId: number }
+  | { type: 'canned.changed' }
 
 const emitter = new EventEmitter()
 emitter.setMaxListeners(0)

@@ -38,6 +38,8 @@ const realtime = useRealtime()
 
 const base = computed(() => `/api/conversations/${props.conversationId}`)
 const isGroup = computed(() => conversation.value?.type === 'group')
+const customerName = computed(() => conversation.value?.contact?.displayName ?? conversation.value?.contact?.pushName ?? null)
+const panelOpen = useState('chat-panel-open', () => false)
 const subtitle = computed(() => {
   const c = conversation.value
   if (!c) return ''
@@ -256,91 +258,109 @@ onBeforeUnmount(() => clearTimeout(fetchTimer))
 </script>
 
 <template>
-  <div
-    class="relative flex flex-col h-full min-h-0"
-    @dragenter.prevent="onDragEnter"
-    @dragover.prevent
-    @dragleave="onDragLeave"
-    @drop.prevent="onDrop"
-  >
+  <div class="relative flex h-full min-h-0">
     <div
-      v-if="dragging"
-      class="absolute inset-0 z-20 flex items-center justify-center bg-default/80 border-2 border-dashed border-primary rounded pointer-events-none"
+      class="relative flex flex-col flex-1 min-w-0 h-full min-h-0"
+      @dragenter.prevent="onDragEnter"
+      @dragover.prevent
+      @dragleave="onDragLeave"
+      @drop.prevent="onDrop"
     >
-      <div class="text-center text-primary">
-        <UIcon name="i-lucide-upload" class="size-8" />
-        <p class="text-sm font-medium">Lepaskan untuk melampirkan</p>
+      <div
+        v-if="dragging"
+        class="absolute inset-0 z-20 flex items-center justify-center bg-default/80 border-2 border-dashed border-primary rounded pointer-events-none"
+      >
+        <div class="text-center text-primary">
+          <UIcon name="i-lucide-upload" class="size-8" />
+          <p class="text-sm font-medium">Lepaskan untuk melampirkan</p>
+        </div>
       </div>
-    </div>
-    <div class="flex items-center gap-3 px-3 h-14 border-b border-default shrink-0">
-      <UButton
-        class="md:hidden"
-        icon="i-lucide-arrow-left"
-        color="neutral"
-        variant="ghost"
-        aria-label="Kembali"
-        @click="emit('back')"
-      />
-      <template v-if="conversation">
-        <UAvatar
-          :text="isGroup ? undefined : initials(conversation.title)"
-          :icon="isGroup ? 'i-lucide-users' : undefined"
-        />
-        <div class="min-w-0 flex-1">
-          <div class="font-medium truncate">{{ conversation.title }}</div>
-          <div class="text-xs truncate" :class="presenceText ? 'text-primary' : 'text-muted'">
-            {{ presenceText || subtitle }}
-          </div>
-        </div>
+      <div class="flex items-center gap-3 px-3 h-14 border-b border-default shrink-0">
         <UButton
-          :icon="conversation.status === 'open' ? 'i-lucide-circle-check' : 'i-lucide-rotate-ccw'"
-          :color="conversation.status === 'open' ? 'primary' : 'neutral'"
-          variant="soft"
-          size="sm"
-          :loading="updatingStatus"
-          @click="toggleStatus"
-        >
-          <span class="hidden sm:inline">{{ conversation.status === 'open' ? 'Selesai' : 'Buka lagi' }}</span>
-        </UButton>
-      </template>
-    </div>
-
-    <div
-      ref="scroller"
-      class="flex-1 overflow-y-auto px-3 sm:px-6 py-4 bg-muted/40"
-      @scroll.passive="onScroll"
-      @load.capture="onMediaLoad"
-      @loadedmetadata.capture="onMediaLoad"
-    >
-      <div v-if="loading" class="text-center text-muted text-sm py-6">Memuat…</div>
-      <div v-else-if="error" class="text-center text-error text-sm py-6">{{ error }}</div>
-      <template v-else>
-        <div v-if="loadingOlder" class="text-center text-muted text-xs pb-3">Memuat pesan lama…</div>
-        <div v-for="g in groups" :key="g.key" class="space-y-3 mb-3">
-          <div class="flex justify-center sticky top-0 z-10">
-            <span class="text-xs bg-default/90 border border-default rounded-full px-3 py-0.5 text-muted">
-              {{ g.label }}
-            </span>
-          </div>
-          <MessageBubble
-            v-for="m in g.messages"
-            :key="m.id"
-            :message="m"
-            :is-group="isGroup"
-            @reply="replyTo = $event"
+          class="md:hidden"
+          icon="i-lucide-arrow-left"
+          color="neutral"
+          variant="ghost"
+          aria-label="Kembali"
+          @click="emit('back')"
+        />
+        <template v-if="conversation">
+          <UAvatar
+            :text="isGroup ? undefined : initials(conversation.title)"
+            :icon="isGroup ? 'i-lucide-users' : undefined"
           />
-        </div>
-      </template>
-    </div>
+          <div class="min-w-0 flex-1">
+            <div class="font-medium truncate">{{ conversation.title }}</div>
+            <div class="text-xs truncate" :class="presenceText ? 'text-primary' : 'text-muted'">
+              {{ presenceText || subtitle }}
+            </div>
+          </div>
+          <UButton
+            :icon="conversation.status === 'open' ? 'i-lucide-circle-check' : 'i-lucide-rotate-ccw'"
+            :color="conversation.status === 'open' ? 'primary' : 'neutral'"
+            variant="soft"
+            size="sm"
+            :loading="updatingStatus"
+            @click="toggleStatus"
+          >
+            <span class="hidden sm:inline">{{ conversation.status === 'open' ? 'Selesai' : 'Buka lagi' }}</span>
+          </UButton>
+          <UButton
+            icon="i-lucide-panel-right"
+            color="neutral"
+            :variant="panelOpen ? 'soft' : 'ghost'"
+            size="sm"
+            aria-label="Info & catatan"
+            title="Info & catatan"
+            @click="panelOpen = !panelOpen"
+          />
+        </template>
+      </div>
 
-    <MessageComposer
-      v-if="conversation"
-      ref="composer"
-      :conversation-id="conversationId"
-      :reply-to="replyTo"
-      @sent="onSent"
-      @cancel-reply="replyTo = null"
-      @typing="onTyping"
-    />
+      <div
+        ref="scroller"
+        class="flex-1 overflow-y-auto px-3 sm:px-6 py-4 bg-muted/40"
+        @scroll.passive="onScroll"
+        @load.capture="onMediaLoad"
+        @loadedmetadata.capture="onMediaLoad"
+      >
+        <div v-if="loading" class="text-center text-muted text-sm py-6">Memuat…</div>
+        <div v-else-if="error" class="text-center text-error text-sm py-6">{{ error }}</div>
+        <template v-else>
+          <div v-if="loadingOlder" class="text-center text-muted text-xs pb-3">Memuat pesan lama…</div>
+          <div v-for="g in groups" :key="g.key" class="space-y-3 mb-3">
+            <div class="flex justify-center sticky top-0 z-10">
+              <span class="text-xs bg-default/90 border border-default rounded-full px-3 py-0.5 text-muted">
+                {{ g.label }}
+              </span>
+            </div>
+            <MessageBubble
+              v-for="m in g.messages"
+              :key="m.id"
+              :message="m"
+              :is-group="isGroup"
+              @reply="replyTo = $event"
+            />
+          </div>
+        </template>
+      </div>
+
+      <MessageComposer
+        v-if="conversation"
+        ref="composer"
+        :conversation-id="conversationId"
+        :reply-to="replyTo"
+        :customer-name="customerName"
+        @sent="onSent"
+        @cancel-reply="replyTo = null"
+        @typing="onTyping"
+      />
+    </div>
+    <aside
+      v-if="panelOpen && conversation"
+      class="absolute inset-0 z-30 lg:static lg:z-auto lg:w-80 xl:w-96 lg:border-l border-default shrink-0"
+    >
+      <ConversationPanel :conversation="conversation" @close="panelOpen = false" />
+    </aside>
   </div>
 </template>

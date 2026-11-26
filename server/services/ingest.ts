@@ -25,6 +25,7 @@ export interface WebhookEnvelope {
 export type IngestTask =
   | { type: 'fetchGroupTitle'; conversationId: number; chatId: string }
   | { type: 'downloadMedia'; attachmentId: number; inlineBase64?: string }
+  | { type: 'autoReply'; conversationId: number; messageAt: Date; senderName?: string | null }
 
 export interface IngestResult {
   handled: boolean
@@ -33,7 +34,7 @@ export interface IngestResult {
 }
 
 export interface IngestOptions {
-  features: Pick<Features, 'groups'>
+  features: Pick<Features, 'groups'> & Partial<Pick<Features, 'auto_reply'>>
 }
 
 // --- payload OpenWA (subset IncomingMessage yang dipakai) -----------------------------------------
@@ -277,8 +278,11 @@ async function handleMessage(db: Db, data: WaMessage, opts: IngestOptions): Prom
         })
       }
       await bumpConversation(tx, conv.id, { at, direction, preview: previewFor(type, body) })
-      events.push({ type: 'message.created', conversationId: conv.id, messageId: msg.id })
+      events.push({ type: 'message.created', conversationId: conv.id, messageId: msg.id, direction })
       events.push({ type: 'conversation.updated', conversationId: conv.id })
+      if (direction === 'in' && opts.features.auto_reply) {
+        tasks.push({ type: 'autoReply', conversationId: conv.id, messageAt: at, senderName })
+      }
     }
     // Dicoba lagi pada pesan grup berikutnya selama judul belum didapat (dibatasi di tasks.ts).
     if (isGroup && !conv.title) {
