@@ -60,6 +60,11 @@ export function createOpenwaClient(config: OpenwaConfig) {
       )
       return Buffer.from(data)
     },
+    /** Cek apakah nomor terdaftar di WhatsApp; `whatsappId` adalah chat ID kanonis (atau null). */
+    checkNumber: (number: string) =>
+      request<{ number: string; exists: boolean; whatsappId: string | null }>(
+        `/sessions/${session}/contacts/check/${encodeURIComponent(number)}`,
+      ),
     getGroupInfo: (groupId: string) =>
       request<OpenwaGroupInfo>(`/sessions/${session}/groups/${encodeURIComponent(groupId)}`),
   }

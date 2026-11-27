@@ -125,6 +125,17 @@ function othersIn(id: number) {
   return (realtime.presence.value[id] ?? []).filter((p) => p.userId !== user.value?.id)
 }
 
+// --- chat baru ---------------------------------------------------------------------------------------
+const newChatOpen = ref(false)
+async function onCreated(id: number) {
+  // Tampilkan di daftar sekarang juga (filter dan pencarian bisa saja menyembunyikannya).
+  if (filter.value !== 'all' && filter.value !== 'open') filter.value = 'all'
+  search.value = ''
+  pending.add(id)
+  await flush()
+  emit('select', id)
+}
+
 function onScroll(e: Event) {
   const el = e.target as HTMLElement
   if (el.scrollTop + el.clientHeight >= el.scrollHeight - 80) loadMore()
@@ -134,11 +145,16 @@ function onScroll(e: Event) {
 <template>
   <div class="flex flex-col h-full min-h-0">
     <div class="p-3 space-y-2 border-b border-default">
-      <UInput v-model="search" icon="i-lucide-search" placeholder="Cari nama, nomor, atau isi pesan" class="w-full">
-        <template v-if="search" #trailing>
-          <UButton icon="i-lucide-x" size="xs" color="neutral" variant="link" aria-label="Hapus pencarian" @click="search = ''" />
-        </template>
-      </UInput>
+      <div class="flex gap-2">
+        <UInput v-model="search" icon="i-lucide-search" placeholder="Cari nama, nomor, atau isi pesan" class="flex-1 min-w-0">
+          <template v-if="search" #trailing>
+            <UButton icon="i-lucide-x" size="xs" color="neutral" variant="link" aria-label="Hapus pencarian" @click="search = ''" />
+          </template>
+        </UInput>
+        <UTooltip text="Chat baru">
+          <UButton icon="i-lucide-message-square-plus" color="primary" variant="soft" aria-label="Chat baru" @click="newChatOpen = true" />
+        </UTooltip>
+      </div>
       <div class="flex flex-wrap gap-1">
         <UButton
           v-for="f in filters"
@@ -157,7 +173,7 @@ function onScroll(e: Event) {
       <div v-if="loading" class="p-6 text-center text-muted text-sm">Memuat…</div>
       <div v-else-if="error" class="p-6 text-center text-error text-sm">{{ error }}</div>
       <div v-else-if="!items.length" class="p-6 text-center text-muted text-sm">
-        {{ debouncedSearch ? 'Tidak ada hasil.' : 'Belum ada percakapan.' }}
+        {{ debouncedSearch ? 'Tidak ada hasil.' : 'Belum ada percakapan. Pesan masuk akan muncul otomatis, atau mulai lewat tombol Chat baru.' }}
       </div>
 
       <button
@@ -201,5 +217,6 @@ function onScroll(e: Event) {
 
       <div v-if="loadingMore" class="p-3 text-center text-muted text-xs">Memuat…</div>
     </div>
+    <NewChatModal v-model:open="newChatOpen" @created="onCreated" />
   </div>
 </template>

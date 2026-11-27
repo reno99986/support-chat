@@ -11,7 +11,7 @@ import type { BusEvent } from './bus'
 import type { Features } from './settings'
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0]
-type DbOrTx = Db | Tx
+export type DbOrTx = Db | Tx
 type AckStatus = (typeof ACK_STATUSES)[number]
 
 export interface WebhookEnvelope {
@@ -101,7 +101,7 @@ export function previewFor(type: string | undefined, body: string | undefined | 
 
 // --- upsert helpers --------------------------------------------------------------------------------
 
-async function upsertContact(
+export async function upsertContact(
   tx: DbOrTx,
   waId: string,
   info: { pushName?: string; phone?: string },
@@ -127,7 +127,7 @@ async function upsertContact(
   }
 }
 
-async function findOrCreateConversation(
+export async function findOrCreateConversation(
   tx: DbOrTx,
   chatId: string,
   values: Omit<typeof conversations.$inferInsert, 'chatId'>,
