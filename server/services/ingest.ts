@@ -8,6 +8,7 @@ import { and, eq, sql } from 'drizzle-orm'
 import type { Db } from '../db/client'
 import { ACK_STATUSES, attachments, contacts, conversations, messages, settings } from '../db/schema'
 import type { BusEvent } from './bus'
+import { recountOpen } from './resolve'
 import type { Features } from './settings'
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0]
@@ -194,7 +195,11 @@ async function bumpConversation(
       lastMessagePreview: sql`IF(${newer}, ${msg.preview}, ${conversations.lastMessagePreview})`,
       lastMessageDirection: sql`IF(${newer}, ${msg.direction}, ${conversations.lastMessageDirection})`,
       ...(msg.direction === 'in'
-        ? { unreadCount: sql`${conversations.unreadCount} + 1`, status: 'open' as const }
+        ? {
+            unreadCount: sql`${conversations.unreadCount} + 1`,
+            openCount: sql`${conversations.openCount} + 1`,
+            status: 'open' as const,
+          }
         : { unreadCount: sql`IF(${newer}, 0, ${conversations.unreadCount})` }),
     })
     .where(eq(conversations.id, conversationId))
@@ -296,6 +301,7 @@ async function updateByWaId(
   db: Db,
   waMessageId: string | undefined,
   patch: (row: typeof messages.$inferSelect) => Partial<typeof messages.$inferInsert> | null,
+  after?: (tx: Tx, row: typeof messages.$inferSelect) => Promise<BusEvent[]>,
 ): Promise<IngestResult> {
   if (!waMessageId) return { handled: false, events: [], tasks: [] }
   return db.transaction(async (tx) => {
@@ -309,9 +315,10 @@ async function updateByWaId(
     const values = patch(row)
     if (!values) return { handled: true, events: [], tasks: [] }
     await tx.update(messages).set(values).where(eq(messages.id, row.id))
+    const extra = after ? await after(tx, row) : []
     return {
       handled: true,
-      events: [{ type: 'message.updated', conversationId: row.conversationId, messageId: row.id }],
+      events: [{ type: 'message.updated', conversationId: row.conversationId, messageId: row.id }, ...extra],
       tasks: [],
     }
   })
@@ -356,8 +363,16 @@ export async function ingestEvent(db: Db, envelope: WebhookEnvelope, opts: Inges
     }
 
     case 'message.revoked':
-      return updateByWaId(db, str(data.revokedId) ?? str(data.id), (row) =>
-        row.isRevoked ? null : { isRevoked: true },
+      return updateByWaId(
+        db,
+        str(data.revokedId) ?? str(data.id),
+        (row) => (row.isRevoked ? null : { isRevoked: true }),
+        // Pesan masuk yang ditarik pelanggan tidak lagi dihitung "belum selesai".
+        async (tx, row) => {
+          if (row.direction !== 'in' || row.resolvedAt) return []
+          await recountOpen(tx, row.conversationId)
+          return [{ type: 'conversation.updated', conversationId: row.conversationId }]
+        },
       )
 
     case 'message.edited':

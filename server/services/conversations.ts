@@ -8,7 +8,10 @@ import type {
   MessageListResponse,
 } from '../../shared/types/api'
 import type { Db } from '../db/client'
+import { alias } from 'drizzle-orm/mysql-core'
 import { attachments, contacts, conversations, messages, users } from '../db/schema'
+
+const resolver = alias(users, 'resolver')
 
 const PAGE_SIZE = 30
 const MESSAGE_PAGE_SIZE = 50
@@ -23,6 +26,10 @@ const summaryColumns = {
   lastMessageAt: conversations.lastMessageAt,
   lastMessagePreview: conversations.lastMessagePreview,
   lastMessageDirection: conversations.lastMessageDirection,
+  openCount: conversations.openCount,
+  lastResolvedAt: conversations.lastResolvedAt,
+  lastResolvedById: resolver.id,
+  lastResolvedByName: resolver.name,
   contactId: contacts.id,
   contactWaId: contacts.waId,
   contactPhone: contacts.phone,
@@ -50,6 +57,10 @@ function toSummary(row: SummaryRow): ConversationSummary {
     lastMessageAt: row.lastMessageAt?.toISOString() ?? null,
     lastMessagePreview: row.lastMessagePreview ?? null,
     lastMessageDirection: row.lastMessageDirection ?? null,
+    openCount: row.openCount ?? 0,
+    lastResolvedAt: row.lastResolvedAt?.toISOString() ?? null,
+    lastResolvedBy:
+      row.lastResolvedById && row.lastResolvedByName ? { id: row.lastResolvedById, name: row.lastResolvedByName } : null,
   }
 }
 
@@ -85,7 +96,7 @@ export async function listConversations(
     case 'waiting':
       where.push(eq(conversations.status, 'open'), eq(conversations.lastMessageDirection, 'in'))
       break
-    case 'open':
+    case 'unresolved':
       where.push(eq(conversations.status, 'open'))
       break
     case 'resolved':
@@ -129,6 +140,7 @@ export async function listConversations(
     .select(summaryColumns)
     .from(conversations)
     .leftJoin(contacts, eq(contacts.id, conversations.contactId))
+    .leftJoin(resolver, eq(resolver.id, conversations.lastResolvedByUserId))
     .where(where.length ? and(...where) : undefined)
     .orderBy(desc(conversations.lastMessageAt), desc(conversations.id))
     .limit(PAGE_SIZE + 1)
@@ -147,6 +159,7 @@ export async function getConversation(db: Db, id: number): Promise<ConversationD
     .select(summaryColumns)
     .from(conversations)
     .leftJoin(contacts, eq(contacts.id, conversations.contactId))
+    .leftJoin(resolver, eq(resolver.id, conversations.lastResolvedByUserId))
     .where(eq(conversations.id, id))
     .limit(1)
   if (!row) return null
@@ -190,9 +203,10 @@ export async function listMessages(
   }
 
   const rows = await db
-    .select({ m: messages, userName: users.name })
+    .select({ m: messages, userName: users.name, resolverName: resolver.name })
     .from(messages)
     .leftJoin(users, eq(users.id, messages.userId))
+    .leftJoin(resolver, eq(resolver.id, messages.resolvedByUserId))
     .where(and(...where))
     .orderBy(desc(messages.waTimestamp), desc(messages.id))
     .limit(MESSAGE_PAGE_SIZE + 1)
@@ -219,7 +233,7 @@ export async function listMessages(
   ])
   const quotedById = new Map(quoted.map((q) => [q.waMessageId!, q]))
 
-  const items: ChatMessage[] = page.map(({ m, userName }) => {
+  const items: ChatMessage[] = page.map(({ m, userName, resolverName }) => {
     const q = m.quotedWaMessageId ? quotedById.get(m.quotedWaMessageId) : undefined
     return {
       id: m.id,
@@ -254,6 +268,10 @@ export async function listMessages(
           sizeBytes: a.sizeBytes,
           status: a.status,
         })),
+      resolvedAt: m.resolvedAt?.toISOString() ?? null,
+      resolvedBy: m.resolvedByUserId && resolverName ? { id: m.resolvedByUserId, name: resolverName } : null,
+      resolution: m.resolution,
+      imported: m.imported,
     }
   })
 

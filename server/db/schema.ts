@@ -67,6 +67,12 @@ export const conversations = mysqlTable(
       onDelete: 'set null',
     }),
     autoReplySentAt: ts('auto_reply_sent_at'),
+    /** Jumlah pesan masuk yang belum diselesaikan. `status` selalu diturunkan dari kolom ini. */
+    openCount: int('open_count').notNull().default(0),
+    lastResolvedAt: ts('last_resolved_at'),
+    lastResolvedByUserId: ref('last_resolved_by_user_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -74,6 +80,8 @@ export const conversations = mysqlTable(
 )
 
 export const ACK_STATUSES = ['pending', 'sent', 'delivered', 'read', 'failed'] as const
+/** staff: diselesaikan staff · auto_import: aturan sinkron riwayat · legacy: migrasi data sebelum resolve per pesan */
+export const RESOLUTIONS = ['staff', 'auto_import', 'legacy'] as const
 
 export const messages = mysqlTable(
   'messages',
@@ -96,9 +104,16 @@ export const messages = mysqlTable(
     editedAt: ts('edited_at'),
     reactions: json('reactions').$type<Record<string, string>>(),
     waTimestamp: ts('wa_timestamp').notNull(),
+    resolvedAt: ts('resolved_at'),
+    resolvedByUserId: ref('resolved_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+    resolution: mysqlEnum('resolution', RESOLUTIONS),
+    imported: boolean('imported').notNull().default(false),
     createdAt: createdAt(),
   },
-  (t) => [index('messages_conversation_time_idx').on(t.conversationId, t.waTimestamp)],
+  (t) => [
+    index('messages_conversation_time_idx').on(t.conversationId, t.waTimestamp),
+    index('messages_conversation_resolved_idx').on(t.conversationId, t.resolvedAt),
+  ],
 )
 
 export const attachments = mysqlTable('attachments', {

@@ -13,8 +13,8 @@ const emit = defineEmits<{ select: [id: number] }>()
 const filters: { value: ConversationFilter; label: string }[] = [
   { value: 'all', label: 'Semua' },
   { value: 'waiting', label: 'Menunggu' },
-  { value: 'open', label: 'Open' },
-  { value: 'resolved', label: 'Resolved' },
+  { value: 'unresolved', label: 'Belum selesai' },
+  { value: 'resolved', label: 'Selesai' },
   { value: 'group', label: 'Grup' },
 ]
 
@@ -74,7 +74,7 @@ function matchesFilter(c: ConversationSummary) {
   switch (filter.value) {
     case 'waiting':
       return c.status === 'open' && c.lastMessageDirection === 'in'
-    case 'open':
+    case 'unresolved':
       return c.status === 'open'
     case 'resolved':
       return c.status === 'resolved'
@@ -129,7 +129,7 @@ function othersIn(id: number) {
 const newChatOpen = ref(false)
 async function onCreated(id: number) {
   // Tampilkan di daftar sekarang juga (filter dan pencarian bisa saja menyembunyikannya).
-  if (filter.value !== 'all' && filter.value !== 'open') filter.value = 'all'
+  if (filter.value !== 'all') filter.value = 'all'
   search.value = ''
   pending.add(id)
   await flush()
@@ -208,7 +208,17 @@ function onScroll(e: Event) {
               <UTooltip v-if="othersIn(c.id).length" :text="`Dibuka: ${othersIn(c.id).map((p) => p.name).join(', ')}`">
                 <UIcon name="i-lucide-eye" class="size-3.5 text-primary" />
               </UTooltip>
-              <UBadge v-if="c.status === 'resolved'" size="sm" color="neutral" variant="subtle">Selesai</UBadge>
+              <UTooltip
+                v-if="c.status === 'resolved'"
+                :text="c.lastResolvedBy ? `Diselesaikan oleh ${c.lastResolvedBy.name}` : 'Selesai'"
+              >
+                <UBadge size="sm" color="success" variant="subtle" icon="i-lucide-check">
+                  <span class="max-w-20 truncate">{{ c.lastResolvedBy?.name ?? 'Selesai' }}</span>
+                </UBadge>
+              </UTooltip>
+              <UTooltip v-else-if="c.openCount" :text="`${c.openCount} pesan belum selesai`">
+                <UBadge size="sm" color="warning" variant="outline">{{ c.openCount }}</UBadge>
+              </UTooltip>
               <UBadge v-if="c.unreadCount" size="sm" color="primary">{{ c.unreadCount }}</UBadge>
             </div>
           </div>

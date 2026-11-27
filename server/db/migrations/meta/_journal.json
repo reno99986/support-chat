@@ -15,6 +15,13 @@
       "when": 1795703498948,
       "tag": "0001_messages_fulltext",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "5",
+      "when": 1795777634337,
+      "tag": "0002_resolve_per_message",
+      "breakpoints": true
     }
   ]
 }

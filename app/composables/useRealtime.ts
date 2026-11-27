@@ -20,6 +20,7 @@ const EVENTS = [
   'settings.updated',
   'notes.changed',
   'canned.changed',
+  'messages.resolved',
 ]
 
 function emit(type: string, data: unknown) {

@@ -11,6 +11,13 @@ export type BusEvent =
   | { type: 'settings.updated'; features: Features; uploadMaxMb: number }
   | { type: 'notes.changed'; conversationId: number }
   | { type: 'canned.changed' }
+  | {
+      type: 'messages.resolved'
+      conversationId: number
+      messageIds: number[]
+      /** null = resolve dibatalkan */
+      resolvedBy: { id: number; name: string } | null
+    }
 
 const emitter = new EventEmitter()
 emitter.setMaxListeners(0)

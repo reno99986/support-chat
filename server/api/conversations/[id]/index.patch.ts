@@ -4,12 +4,10 @@ import { conversations } from '../../../db/schema'
 import { bus } from '../../../services/bus'
 import { getConversation } from '../../../services/conversations'
 
+// Status tidak lagi diubah manual: dihitung dari pesan (SPEC-UPDATE-01 §B). Pakai resolve per pesan.
 const bodySchema = z
-  .object({
-    status: z.enum(['open', 'resolved']).optional(),
-    title: z.string().trim().max(191).nullable().optional(),
-  })
-  .refine((b) => b.status !== undefined || b.title !== undefined, 'Tidak ada perubahan')
+  .object({ title: z.string().trim().max(191).nullable().optional() })
+  .refine((b) => b.title !== undefined, 'Tidak ada perubahan')
 
 export default defineEventHandler(async (event) => {
   await requireUser(event)
@@ -18,7 +16,6 @@ export default defineEventHandler(async (event) => {
   const db = useDb()
 
   const patch: Partial<typeof conversations.$inferInsert> = {}
-  if (body.status) patch.status = body.status
   if (body.title !== undefined) patch.title = body.title || null
 
   const [res] = await db.update(conversations).set(patch).where(eq(conversations.id, id))

@@ -1,0 +1,160 @@
+/**
+ * Resolve per pesan (SPEC-UPDATE-01 §B).
+ *
+ * Pesan masuk "belum selesai" = `direction = 'in' AND is_revoked = false AND resolved_at IS NULL`.
+ * `conversations.open_count` dan `status` selalu dihitung ulang dari tabel `messages` di transaksi
+ * yang sama, jadi dua staff yang menyelesaikan bersamaan tidak membuat hitungannya meleset.
+ */
+import { and, asc, eq, inArray, isNull, lt, or, sql, type SQL } from 'drizzle-orm'
+import type { Db } from '../db/client'
+import { conversations, messages } from '../db/schema'
+import type { DbOrTx } from './ingest'
+
+export type ResolveScope = 'single' | 'until_here'
+
+export class ResolveError extends Error {
+  constructor(
+    public statusCode: number,
+    message: string,
+  ) {
+    super(message)
+  }
+}
+
+const isOpen = and(eq(messages.direction, 'in'), eq(messages.isRevoked, false), isNull(messages.resolvedAt))!
+
+/** Hitung ulang `open_count` + `status` percakapan dari pesannya. */
+export async function recountOpen(tx: DbOrTx, conversationId: number): Promise<number> {
+  const [row] = await tx
+    .select({ n: sql<number>`COUNT(*)` })
+    .from(messages)
+    .where(and(eq(messages.conversationId, conversationId), isOpen))
+  const n = Number(row?.n ?? 0)
+  await tx
+    .update(conversations)
+    .set({ openCount: n, status: n > 0 ? 'open' : 'resolved' })
+    .where(eq(conversations.id, conversationId))
+  return n
+}
+
+export interface ResolveResult {
+  conversationId: number
+  messageIds: number[]
+}
+
+async function markResolved(
+  tx: DbOrTx,
+  conversationId: number,
+  where: SQL,
+  userId: number,
+  now: Date,
+): Promise<number[]> {
+  const rows = await tx
+    .select({ id: messages.id })
+    .from(messages)
+    .where(and(eq(messages.conversationId, conversationId), isOpen, where))
+    .orderBy(asc(messages.waTimestamp), asc(messages.id))
+    .for('update')
+  const ids = rows.map((r) => r.id)
+  if (!ids.length) return ids
+  await tx
+    .update(messages)
+    .set({ resolvedAt: now, resolvedByUserId: userId, resolution: 'staff' })
+    .where(and(inArray(messages.id, ids), isNull(messages.resolvedAt)))
+  await tx
+    .update(conversations)
+    .set({ lastResolvedAt: now, lastResolvedByUserId: userId })
+    .where(eq(conversations.id, conversationId))
+  return ids
+}
+
+/**
+ * Selesaikan satu pesan masuk. `until_here` ikut menyelesaikan pesan belum selesai sebelumnya:
+ * di chat pribadi semuanya, di grup hanya dari pengirim yang sama.
+ */
+export async function resolveMessage(
+  db: Db,
+  input: { messageId: number; userId: number; scope: ResolveScope; now?: Date },
+): Promise<ResolveResult> {
+  const now = input.now ?? new Date()
+  return db.transaction(async (tx) => {
+    const [m] = await tx
+      .select({
+        id: messages.id,
+        conversationId: messages.conversationId,
+        direction: messages.direction,
+        isRevoked: messages.isRevoked,
+        senderWaId: messages.senderWaId,
+        at: messages.waTimestamp,
+        type: conversations.type,
+      })
+      .from(messages)
+      .innerJoin(conversations, eq(conversations.id, messages.conversationId))
+      .where(eq(messages.id, input.messageId))
+      .limit(1)
+    if (!m) throw new ResolveError(404, 'Pesan tidak ditemukan')
+    if (m.direction !== 'in') throw new ResolveError(400, 'Hanya pesan masuk yang bisa diselesaikan')
+    if (m.isRevoked) throw new ResolveError(400, 'Pesan sudah dihapus pelanggan')
+
+    let where: SQL
+    if (input.scope === 'single') {
+      where = eq(messages.id, m.id)
+    } else {
+      where = or(lt(messages.waTimestamp, m.at), and(eq(messages.waTimestamp, m.at), sql`${messages.id} <= ${m.id}`))!
+      if (m.type === 'group') where = and(where, sql`${messages.senderWaId} <=> ${m.senderWaId}`)!
+    }
+    const messageIds = await markResolved(tx, m.conversationId, where, input.userId, now)
+    await recountOpen(tx, m.conversationId)
+    return { conversationId: m.conversationId, messageIds }
+  })
+}
+
+export async function resolveAll(
+  db: Db,
+  input: { conversationId: number; userId: number; now?: Date },
+): Promise<ResolveResult> {
+  return db.transaction(async (tx) => {
+    const [c] = await tx
+      .select({ id: conversations.id })
+      .from(conversations)
+      .where(eq(conversations.id, input.conversationId))
+      .for('update')
+      .limit(1)
+    if (!c) throw new ResolveError(404, 'Percakapan tidak ditemukan')
+    const messageIds = await markResolved(tx, c.id, sql`TRUE`, input.userId, input.now ?? new Date())
+    await recountOpen(tx, c.id)
+    return { conversationId: c.id, messageIds }
+  })
+}
+
+/** Batalkan resolve. Hanya penyelesainya atau admin; pesan tanpa penyelesai (riwayat/legacy) boleh siapa saja. */
+export async function unresolveMessage(
+  db: Db,
+  input: { messageId: number; user: { id: number; role: 'admin' | 'staff' } },
+): Promise<ResolveResult> {
+  return db.transaction(async (tx) => {
+    const [m] = await tx
+      .select({
+        id: messages.id,
+        conversationId: messages.conversationId,
+        resolvedAt: messages.resolvedAt,
+        resolvedBy: messages.resolvedByUserId,
+        isRevoked: messages.isRevoked,
+      })
+      .from(messages)
+      .where(eq(messages.id, input.messageId))
+      .for('update')
+      .limit(1)
+    if (!m) throw new ResolveError(404, 'Pesan tidak ditemukan')
+    if (!m.resolvedAt || m.isRevoked) return { conversationId: m.conversationId, messageIds: [] }
+    if (m.resolvedBy && m.resolvedBy !== input.user.id && input.user.role !== 'admin') {
+      throw new ResolveError(403, 'Hanya yang menyelesaikan atau admin yang bisa membatalkan')
+    }
+    await tx
+      .update(messages)
+      .set({ resolvedAt: null, resolvedByUserId: null, resolution: null })
+      .where(eq(messages.id, m.id))
+    await recountOpen(tx, m.conversationId)
+    return { conversationId: m.conversationId, messageIds: [m.id] }
+  })
+}

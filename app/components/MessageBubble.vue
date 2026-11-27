@@ -1,10 +1,42 @@
 <script setup lang="ts">
 import type { ChatMessage } from '#shared/types/api'
 
-const props = defineProps<{ message: ChatMessage; isGroup: boolean }>()
-const emit = defineEmits<{ reply: [message: ChatMessage] }>()
+const props = defineProps<{ message: ChatMessage; isGroup: boolean; showResolution?: boolean }>()
+const emit = defineEmits<{
+  reply: [message: ChatMessage]
+  resolve: [message: ChatMessage, scope: 'single' | 'until_here']
+  unresolve: [message: ChatMessage]
+}>()
 const m = computed(() => props.message)
 const out = computed(() => m.value.direction === 'out')
+const { user } = useUserSession()
+
+// --- resolve per pesan ------------------------------------------------------------------------------
+const resolvable = computed(() => !out.value && !m.value.isRevoked)
+const unresolved = computed(() => resolvable.value && !m.value.resolvedAt)
+const resolveItems = computed(() => [
+  {
+    label: props.isGroup ? 'Selesaikan sampai sini (pengirim ini)' : 'Selesaikan sampai sini',
+    icon: 'i-lucide-check-check',
+    onSelect: () => emit('resolve', m.value, 'until_here'),
+  },
+  { label: 'Selesaikan pesan ini saja', icon: 'i-lucide-check', onSelect: () => emit('resolve', m.value, 'single') },
+])
+const resolutionLabel = computed(() => {
+  const r = m.value
+  if (!r.resolvedAt || out.value || r.isRevoked) return null
+  if (r.resolution === 'auto_import') return 'Riwayat'
+  if (r.resolution === 'staff' && r.resolvedBy) return `Diselesaikan oleh ${r.resolvedBy.name} · ${formatTime(r.resolvedAt)}`
+  return 'Selesai'
+})
+const canUndo = computed(
+  () => !m.value.resolvedBy || m.value.resolvedBy.id === user.value?.id || user.value?.role === 'admin',
+)
+const resolvedTitle = computed(() =>
+  m.value.resolvedAt
+    ? new Date(m.value.resolvedAt).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })
+    : '',
+)
 
 const sourceLabel = computed(() => {
   if (!out.value) return null
@@ -68,9 +100,10 @@ function previewFor(type: string) {
       aria-label="Balas pesan ini"
       @click="emit('reply', m)"
     />
+    <div class="flex flex-col max-w-[80%] sm:max-w-[65%]" :class="out ? 'items-end' : 'items-start'">
     <div
-      class="relative max-w-[80%] sm:max-w-[65%] rounded-lg px-3 py-1.5 shadow-xs"
-      :class="out ? 'bg-primary/15' : 'bg-elevated'"
+      class="relative max-w-full rounded-lg px-3 py-1.5 shadow-xs"
+      :class="[out ? 'bg-primary/15' : 'bg-elevated', unresolved ? 'border-l-3 border-warning' : '']"
     >
       <div v-if="isGroup && !out" class="text-xs font-medium text-primary mb-0.5 truncate">
         {{ m.senderName ?? m.senderWaId }}
@@ -112,6 +145,31 @@ function previewFor(type: string) {
         </span>
       </div>
     </div>
+    <div v-if="showResolution && resolutionLabel" :class="reactionList.length ? 'mt-3.5' : 'mt-0.5'">
+      <UDropdownMenu
+        v-if="canUndo"
+        :items="[{ label: 'Batalkan selesai', icon: 'i-lucide-undo-2', onSelect: () => emit('unresolve', m) }]"
+      >
+        <button
+          type="button"
+          class="flex items-center gap-1 text-[11px] hover:underline"
+          :class="m.resolution === 'staff' ? 'text-success' : 'text-muted'"
+          :title="resolvedTitle"
+        >
+          <UIcon :name="m.resolution === 'auto_import' ? 'i-lucide-history' : 'i-lucide-circle-check'" class="size-3" />
+          {{ resolutionLabel }}
+        </button>
+      </UDropdownMenu>
+      <span
+        v-else
+        class="flex items-center gap-1 text-[11px]"
+        :class="m.resolution === 'staff' ? 'text-success' : 'text-muted'"
+        :title="resolvedTitle"
+      >
+        <UIcon name="i-lucide-circle-check" class="size-3" /> {{ resolutionLabel }}
+      </span>
+    </div>
+    </div>
     <UButton
       v-if="!out && m.waMessageId && !m.isRevoked"
       class="opacity-0 group-hover:opacity-100 focus:opacity-100"
@@ -122,5 +180,16 @@ function previewFor(type: string) {
       aria-label="Balas pesan ini"
       @click="emit('reply', m)"
     />
+    <UDropdownMenu v-if="unresolved" :items="resolveItems">
+      <UButton
+        class="opacity-0 group-hover:opacity-100 focus:opacity-100 data-[state=open]:opacity-100 [@media(hover:none)]:opacity-100"
+        icon="i-lucide-circle-check"
+        size="xs"
+        color="success"
+        variant="ghost"
+        aria-label="Selesaikan"
+        title="Selesaikan"
+      />
+    </UDropdownMenu>
   </div>
 </template>

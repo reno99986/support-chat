@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { ChatMessage, ConversationDetail, MessageListResponse } from '#shared/types/api'
+import type { ChatMessage, ConversationDetail, MessageListResponse, ResolveResponse } from '#shared/types/api'
 
 const props = defineProps<{ conversationId: number }>()
 const emit = defineEmits<{ back: [] }>()
@@ -12,7 +12,7 @@ const loadingOlder = ref(false)
 const error = ref('')
 const scroller = ref<HTMLElement | null>(null)
 const replyTo = ref<ChatMessage | null>(null)
-const updatingStatus = ref(false)
+const resolving = ref(false)
 const toast = useToast()
 const composer = ref<{ setFile: (f: File | null) => void } | null>(null)
 const dragging = ref(false)
@@ -180,6 +180,9 @@ function onMediaLoad() {
 // Kumpulkan id pesan dari beberapa event lalu ambil sekaligus.
 const pendingIds = new Set<number>()
 let fetchTimer: ReturnType<typeof setTimeout> | undefined
+function queueMessages(ids: number[]) {
+  for (const id of ids) queueMessage(id)
+}
 function queueMessage(id: number) {
   pendingIds.add(id)
   clearTimeout(fetchTimer)
@@ -204,6 +207,11 @@ realtime.on('message.updated', (d: { conversationId: number; messageId: number }
     queueMessage(d.messageId)
   }
 })
+realtime.on('messages.resolved', (d: { conversationId: number; messageIds: number[] }) => {
+  if (d.conversationId !== props.conversationId) return
+  const loaded = new Set(items.value.map((m) => m.id))
+  queueMessages(d.messageIds.filter((id) => loaded.has(id)))
+})
 realtime.on('conversation.updated', async (d: { conversationId: number }) => {
   if (d.conversationId !== props.conversationId) return
   const detail = await $fetch<ConversationDetail>(base.value).catch(() => null)
@@ -224,23 +232,72 @@ async function onSent(message: ChatMessage) {
   sendPresence('viewing')
 }
 
-async function toggleStatus() {
-  if (!conversation.value) return
-  const status = conversation.value.status === 'open' ? 'resolved' : 'open'
-  updatingStatus.value = true
+// --- resolve per pesan ------------------------------------------------------------------------------
+const errorOf = (err: unknown) => (err as { data?: { message?: string } }).data?.message ?? 'Coba lagi.'
+
+async function applyResolve(req: Promise<ResolveResponse>, done: (n: number) => string | null) {
   try {
-    conversation.value = await $fetch<ConversationDetail>(base.value, { method: 'PATCH', body: { status } })
-    toast.add({
-      title: status === 'resolved' ? 'Ditandai selesai' : 'Dibuka kembali',
-      color: 'success',
-      duration: 2000,
-    })
-  } catch {
-    toast.add({ title: 'Gagal mengubah status', color: 'error' })
-  } finally {
-    updatingStatus.value = false
+    const res = await req
+    conversation.value = res.conversation
+    if (res.messageIds.length) queueMessages(res.messageIds)
+    const msg = done(res.messageIds.length)
+    if (msg) toast.add({ title: msg, color: 'success', duration: 2000 })
+  } catch (err) {
+    toast.add({ title: 'Gagal mengubah status pesan', description: errorOf(err), color: 'error' })
   }
 }
+
+function resolveOne(m: ChatMessage, scope: 'single' | 'until_here') {
+  return applyResolve(
+    $fetch<ResolveResponse>(`/api/messages/${m.id}/resolve`, { method: 'POST', body: { scope } }),
+    (n) => (n > 1 ? `${n} pesan diselesaikan` : n ? null : 'Pesan sudah selesai'),
+  )
+}
+
+function unresolveOne(m: ChatMessage) {
+  return applyResolve($fetch<ResolveResponse>(`/api/messages/${m.id}/resolve`, { method: 'DELETE' }), () => null)
+}
+
+async function resolveAllOpen() {
+  resolving.value = true
+  await applyResolve(
+    $fetch<ResolveResponse>(`${base.value}/resolve-all`, { method: 'POST' }),
+    (n) => (n ? `${n} pesan diselesaikan` : null),
+  )
+  resolving.value = false
+}
+
+/** Lompat ke pesan belum selesai paling lama yang sudah dimuat. */
+async function jumpToOldestOpen() {
+  const first = items.value.find((m) => m.direction === 'in' && !m.isRevoked && !m.resolvedAt)
+  if (!first) {
+    toast.add({ title: 'Pesan belum selesai ada di riwayat lama', description: 'Gulir ke atas untuk memuatnya.', color: 'info' })
+    return
+  }
+  const el = scroller.value?.querySelector<HTMLElement>(`[data-message-id="${first.id}"]`)
+  el?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  el?.classList.add('ring-2', 'ring-warning', 'rounded-lg')
+  setTimeout(() => el?.classList.remove('ring-2', 'ring-warning', 'rounded-lg'), 1500)
+}
+
+/** Label "Diselesaikan oleh" hanya di pesan terakhir dari satu rangkaian yang diselesaikan bersamaan. */
+const resolutionShownIds = computed(() => {
+  const shown = new Set<number>()
+  const list = items.value
+  for (let i = 0; i < list.length; i++) {
+    const m = list[i]!
+    if (m.direction !== 'in' || !m.resolvedAt) continue
+    const next = list.slice(i + 1).find((x) => x.direction === 'in' && !x.isRevoked)
+    const sameBatch =
+      next &&
+      next.resolvedAt === m.resolvedAt &&
+      next.resolution === m.resolution &&
+      (next.resolvedBy?.id ?? null) === (m.resolvedBy?.id ?? null) &&
+      (!isGroup.value || next.senderWaId === m.senderWaId)
+    if (!sameBatch) shown.add(m.id)
+  }
+  return shown
+})
 
 const groups = computed(() => {
   const out: { key: string; label: string; messages: ChatMessage[] }[] = []
@@ -295,16 +352,38 @@ onBeforeUnmount(() => clearTimeout(fetchTimer))
               {{ presenceText || subtitle }}
             </div>
           </div>
-          <UButton
-            :icon="conversation.status === 'open' ? 'i-lucide-circle-check' : 'i-lucide-rotate-ccw'"
-            :color="conversation.status === 'open' ? 'primary' : 'neutral'"
-            variant="soft"
-            size="sm"
-            :loading="updatingStatus"
-            @click="toggleStatus"
+          <template v-if="conversation.openCount > 0">
+            <UButton
+              icon="i-lucide-circle-dot"
+              color="warning"
+              variant="soft"
+              size="sm"
+              :title="`${conversation.openCount} pesan belum selesai — klik untuk melihat`"
+              @click="jumpToOldestOpen"
+            >
+              {{ conversation.openCount }}<span class="hidden sm:inline">&nbsp;belum selesai</span>
+            </UButton>
+            <UButton
+              icon="i-lucide-check-check"
+              color="primary"
+              variant="soft"
+              size="sm"
+              :loading="resolving"
+              title="Selesaikan semua pesan"
+              @click="resolveAllOpen"
+            >
+              <span class="hidden sm:inline">Selesaikan semua</span>
+            </UButton>
+          </template>
+          <span
+            v-else
+            class="hidden sm:flex items-center gap-1 text-xs text-success shrink-0"
+            :title="conversation.lastResolvedAt ? new Date(conversation.lastResolvedAt).toLocaleString('id-ID') : ''"
           >
-            <span class="hidden sm:inline">{{ conversation.status === 'open' ? 'Selesai' : 'Buka lagi' }}</span>
-          </UButton>
+            <UIcon name="i-lucide-circle-check" class="size-4" />
+            Selesai<template v-if="conversation.lastResolvedBy"> · {{ conversation.lastResolvedBy.name }}</template>
+            <template v-if="conversation.lastResolvedAt">, {{ formatTime(conversation.lastResolvedAt) }}</template>
+          </span>
           <UButton
             icon="i-lucide-panel-right"
             color="neutral"
@@ -337,9 +416,13 @@ onBeforeUnmount(() => clearTimeout(fetchTimer))
             <MessageBubble
               v-for="m in g.messages"
               :key="m.id"
+              :data-message-id="m.id"
               :message="m"
               :is-group="isGroup"
+              :show-resolution="resolutionShownIds.has(m.id)"
               @reply="replyTo = $event"
+              @resolve="resolveOne"
+              @unresolve="unresolveOne"
             />
           </div>
         </template>

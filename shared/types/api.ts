@@ -1,4 +1,4 @@
-export type ConversationFilter = 'all' | 'waiting' | 'open' | 'resolved' | 'group'
+export type ConversationFilter = 'all' | 'waiting' | 'unresolved' | 'resolved' | 'group'
 
 export interface ConversationSummary {
   id: number
@@ -11,6 +11,10 @@ export interface ConversationSummary {
   lastMessageAt: string | null
   lastMessagePreview: string | null
   lastMessageDirection: 'in' | 'out' | null
+  /** Jumlah pesan masuk belum selesai. `status` = openCount > 0 ? 'open' : 'resolved'. */
+  openCount: number
+  lastResolvedAt: string | null
+  lastResolvedBy: { id: number; name: string } | null
 }
 
 export interface ConversationListResponse {
@@ -63,6 +67,15 @@ export interface ChatMessage {
   reactions: Record<string, string> | null
   at: string
   attachments: AttachmentInfo[]
+  resolvedAt: string | null
+  resolvedBy: { id: number; name: string } | null
+  resolution: 'staff' | 'auto_import' | 'legacy' | null
+  imported: boolean
+}
+
+export interface ResolveResponse {
+  messageIds: number[]
+  conversation: ConversationDetail
 }
 
 export interface MessageListResponse {

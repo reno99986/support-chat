@@ -2,7 +2,11 @@ import { z } from 'zod'
 import { listConversations } from '../../services/conversations'
 
 const querySchema = z.object({
-  filter: z.enum(['all', 'waiting', 'open', 'resolved', 'group']).default('all'),
+  // 'open' = nama lama untuk 'unresolved' (sebelum resolve per pesan).
+  filter: z
+    .enum(['all', 'waiting', 'unresolved', 'open', 'resolved', 'group'])
+    .default('all')
+    .transform((f) => (f === 'open' ? 'unresolved' : f)),
   q: z.string().max(100).optional(),
   cursor: z.string().max(200).optional(),
 })
