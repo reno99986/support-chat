@@ -5,9 +5,9 @@
  * `conversations.open_count` dan `status` selalu dihitung ulang dari tabel `messages` di transaksi
  * yang sama, jadi dua staff yang menyelesaikan bersamaan tidak membuat hitungannya meleset.
  */
-import { and, asc, eq, inArray, isNull, lt, or, sql, type SQL } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull, lt, ne, or, sql, type SQL } from 'drizzle-orm'
 import type { Db } from '../db/client'
-import { conversations, messages } from '../db/schema'
+import { conversations, messages, ticketEvents, ticketMessages, tickets } from '../db/schema'
 import type { DbOrTx } from './ingest'
 
 export type ResolveScope = 'single' | 'until_here'
@@ -74,7 +74,33 @@ async function markResolved(
     .update(conversations)
     .set({ lastResolvedAt: now, lastResolvedByUserId: userId })
     .where(eq(conversations.id, conversationId))
+  await autoResolveTickets(tx, ids, userId, now)
   return ids
+}
+
+/**
+ * Tiket yang semua pesannya sudah selesai ikut ditandai Selesai (SPEC-UPDATE-02 §E.4).
+ * Dipanggil setiap ada pesan yang diselesaikan, lewat jalur mana pun.
+ */
+async function autoResolveTickets(tx: DbOrTx, messageIds: number[], userId: number, now: Date) {
+  if (!messageIds.length) return
+  const touched = await tx
+    .selectDistinct({ id: ticketMessages.ticketId })
+    .from(ticketMessages)
+    .innerJoin(tickets, eq(tickets.id, ticketMessages.ticketId))
+    .where(and(inArray(ticketMessages.messageId, messageIds), ne(tickets.status, 'resolved')))
+  for (const { id } of touched) {
+    const [left] = await tx
+      .select({ n: sql<number>`COUNT(*)` })
+      .from(ticketMessages)
+      .innerJoin(messages, eq(messages.id, ticketMessages.messageId))
+      .where(and(eq(ticketMessages.ticketId, id), isNull(messages.resolvedAt), eq(messages.isRevoked, false)))
+    if (Number(left?.n ?? 0) > 0) continue
+    const [t] = await tx.select({ status: tickets.status }).from(tickets).where(eq(tickets.id, id)).for('update')
+    if (!t || t.status === 'resolved') continue
+    await tx.update(tickets).set({ status: 'resolved', resolvedAt: now, resolvedByUserId: userId }).where(eq(tickets.id, id))
+    await tx.insert(ticketEvents).values({ ticketId: id, userId, type: 'status', data: { from: t.status, to: 'resolved', auto: true } })
+  }
 }
 
 /** Ambil pesan masuk target lalu bangun kondisi `single` / `until_here` (grup: pengirim yang sama). */
@@ -198,8 +224,22 @@ export async function setMessagesStatus(
     now?: Date
   },
 ): Promise<StatusResult> {
+  return db.transaction((tx) => setMessagesStatusTx(tx, input))
+}
+
+/** Sama dengan `setMessagesStatus`, di dalam transaksi yang sudah ada (dipakai tiket). */
+export async function setMessagesStatusTx(
+  tx: DbOrTx,
+  input: {
+    conversationId: number
+    messageIds: number[]
+    status: MessageStatus
+    user: { id: number; role: 'admin' | 'staff' }
+    now?: Date
+  },
+): Promise<StatusResult> {
   const now = input.now ?? new Date()
-  return db.transaction(async (tx) => {
+  {
     const [c] = await tx
       .select({ id: conversations.id })
       .from(conversations)
@@ -261,5 +301,5 @@ export async function setMessagesStatus(
     }
     await recountOpen(tx, c.id)
     return { conversationId: c.id, messageIds: change, skipped }
-  })
+  }
 }

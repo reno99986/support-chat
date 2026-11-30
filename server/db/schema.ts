@@ -151,6 +151,75 @@ export const notes = mysqlTable('notes', {
   createdAt: createdAt(),
 })
 
+export const TICKET_STATUSES = ['open', 'in_progress', 'testing', 'resolved'] as const
+export const TICKET_PRIORITIES = ['low', 'normal', 'high', 'urgent'] as const
+export const TICKET_EVENT_TYPES = [
+  'created',
+  'status',
+  'priority',
+  'assignee',
+  'title',
+  'description',
+  'messages_added',
+  'messages_removed',
+] as const
+
+/** Tiket: beberapa pesan masuk dari satu percakapan (SPEC-UPDATE-02 §E). Nomor = `T-` + id 4 digit. */
+export const tickets = mysqlTable(
+  'tickets',
+  {
+    id: id(),
+    conversationId: ref('conversation_id')
+      .notNull()
+      .references(() => conversations.id, { onDelete: 'cascade' }),
+    title: varchar('title', { length: 191 }).notNull(),
+    description: text('description'),
+    status: mysqlEnum('status', TICKET_STATUSES).notNull().default('in_progress'),
+    priority: mysqlEnum('priority', TICKET_PRIORITIES).notNull().default('normal'),
+    assigneeUserId: ref('assignee_user_id').references(() => users.id, { onDelete: 'set null' }),
+    createdByUserId: ref('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+    resolvedAt: ts('resolved_at'),
+    resolvedByUserId: ref('resolved_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    index('tickets_status_priority_idx').on(t.status, t.priority),
+    index('tickets_assignee_status_idx').on(t.assigneeUserId, t.status),
+    index('tickets_conversation_idx').on(t.conversationId),
+  ],
+)
+
+/** Satu pesan hanya boleh ada di satu tiket (PK = message_id). */
+export const ticketMessages = mysqlTable(
+  'ticket_messages',
+  {
+    messageId: ref('message_id')
+      .primaryKey()
+      .references(() => messages.id, { onDelete: 'cascade' }),
+    ticketId: ref('ticket_id')
+      .notNull()
+      .references(() => tickets.id, { onDelete: 'cascade' }),
+    createdAt: createdAt(),
+  },
+  (t) => [index('ticket_messages_ticket_idx').on(t.ticketId)],
+)
+
+export const ticketEvents = mysqlTable(
+  'ticket_events',
+  {
+    id: id(),
+    ticketId: ref('ticket_id')
+      .notNull()
+      .references(() => tickets.id, { onDelete: 'cascade' }),
+    userId: ref('user_id').references(() => users.id, { onDelete: 'set null' }),
+    type: mysqlEnum('type', TICKET_EVENT_TYPES).notNull(),
+    data: json('data').$type<Record<string, unknown>>(),
+    createdAt: createdAt(),
+  },
+  (t) => [index('ticket_events_ticket_idx').on(t.ticketId, t.createdAt)],
+)
+
 export const cannedResponses = mysqlTable('canned_responses', {
   id: id(),
   shortcut: varchar('shortcut', { length: 50 }).notNull().unique(),

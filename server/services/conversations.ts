@@ -9,7 +9,8 @@ import type {
 } from '../../shared/types/api'
 import type { Db } from '../db/client'
 import { alias } from 'drizzle-orm/mysql-core'
-import { attachments, contacts, conversations, messages, users } from '../db/schema'
+import { attachments, contacts, conversations, messages, ticketMessages, tickets, users } from '../db/schema'
+import { ticketNumber } from './ticket-number'
 
 const resolver = alias(users, 'resolver')
 const worker = alias(users, 'worker')
@@ -30,6 +31,7 @@ const summaryColumns = {
   openCount: conversations.openCount,
   progressCount: conversations.progressCount,
   testingCount: conversations.testingCount,
+  ticketCount: sql<number>`(SELECT COUNT(*) FROM ${tickets} WHERE ${tickets.conversationId} = ${conversations.id} AND ${tickets.status} <> 'resolved')`,
   lastResolvedAt: conversations.lastResolvedAt,
   lastResolvedById: resolver.id,
   lastResolvedByName: resolver.name,
@@ -41,7 +43,11 @@ const summaryColumns = {
 }
 
 type SummaryRow = {
-  [K in keyof typeof summaryColumns]: (typeof summaryColumns)[K]['_']['data'] | null
+  [K in keyof typeof summaryColumns]: (typeof summaryColumns)[K] extends { _: { data: infer D } }
+    ? D | null
+    : (typeof summaryColumns)[K] extends { _: { type: infer T } }
+      ? T | null
+      : unknown
 }
 
 function toSummary(row: SummaryRow): ConversationSummary {
@@ -63,6 +69,7 @@ function toSummary(row: SummaryRow): ConversationSummary {
     openCount: row.openCount ?? 0,
     progressCount: row.progressCount ?? 0,
     testingCount: row.testingCount ?? 0,
+    ticketCount: Number(row.ticketCount ?? 0),
     lastResolvedAt: row.lastResolvedAt?.toISOString() ?? null,
     lastResolvedBy:
       row.lastResolvedById && row.lastResolvedByName ? { id: row.lastResolvedById, name: row.lastResolvedByName } : null,
@@ -208,11 +215,20 @@ export async function listMessages(
   }
 
   const rows = await db
-    .select({ m: messages, userName: users.name, resolverName: resolver.name, workerName: worker.name })
+    .select({
+      m: messages,
+      userName: users.name,
+      resolverName: resolver.name,
+      workerName: worker.name,
+      ticketId: tickets.id,
+      ticketStatus: tickets.status,
+    })
     .from(messages)
     .leftJoin(users, eq(users.id, messages.userId))
     .leftJoin(resolver, eq(resolver.id, messages.resolvedByUserId))
     .leftJoin(worker, eq(worker.id, messages.workStatusByUserId))
+    .leftJoin(ticketMessages, eq(ticketMessages.messageId, messages.id))
+    .leftJoin(tickets, eq(tickets.id, ticketMessages.ticketId))
     .where(and(...where))
     .orderBy(desc(messages.waTimestamp), desc(messages.id))
     .limit(MESSAGE_PAGE_SIZE + 1)
@@ -239,7 +255,7 @@ export async function listMessages(
   ])
   const quotedById = new Map(quoted.map((q) => [q.waMessageId!, q]))
 
-  const items: ChatMessage[] = page.map(({ m, userName, resolverName, workerName }) => {
+  const items: ChatMessage[] = page.map(({ m, userName, resolverName, workerName, ticketId, ticketStatus }) => {
     const q = m.quotedWaMessageId ? quotedById.get(m.quotedWaMessageId) : undefined
     return {
       id: m.id,
@@ -282,6 +298,7 @@ export async function listMessages(
       workStatusAt: m.resolvedAt ? null : (m.workStatusAt?.toISOString() ?? null),
       workStatusBy:
         !m.resolvedAt && m.workStatusByUserId && workerName ? { id: m.workStatusByUserId, name: workerName } : null,
+      ticket: ticketId && ticketStatus ? { id: ticketId, number: ticketNumber(ticketId), status: ticketStatus } : null,
     }
   })
 

@@ -12,6 +12,9 @@ export const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL ?? ''
 export const hasTestDb = TEST_DATABASE_URL.length > 0
 
 const TABLES = [
+  'ticket_events',
+  'ticket_messages',
+  'tickets',
   'attachments',
   'notes',
   'messages',

@@ -16,6 +16,8 @@ export interface ConversationSummary {
   /** Bagian dari openCount yang sedang dikerjakan / sedang dites. */
   progressCount: number
   testingCount: number
+  /** Tiket aktif (belum selesai) di percakapan ini. */
+  ticketCount: number
   lastResolvedAt: string | null
   lastResolvedBy: { id: number; name: string } | null
 }
@@ -78,6 +80,8 @@ export interface ChatMessage {
   workStatus: 'in_progress' | 'testing' | null
   workStatusAt: string | null
   workStatusBy: { id: number; name: string } | null
+  /** Tiket yang memuat pesan ini. */
+  ticket: { id: number; number: string; status: MessageStatus } | null
 }
 
 /** Status pesan di dropdown. */
@@ -176,4 +180,63 @@ export interface CannedResponse {
   title: string
   body: string
   updatedAt: string
+}
+
+// --- tiket (SPEC-UPDATE-02 §E) --------------------------------------------------------------------
+
+export type TicketPriority = 'low' | 'normal' | 'high' | 'urgent'
+
+export interface TicketSummary {
+  id: number
+  /** "T-0012" */
+  number: string
+  conversationId: number
+  conversationTitle: string
+  conversationType: 'individual' | 'group'
+  title: string
+  status: MessageStatus
+  priority: TicketPriority
+  assignee: { id: number; name: string } | null
+  createdBy: { id: number; name: string } | null
+  resolvedBy: { id: number; name: string } | null
+  messageCount: number
+  createdAt: string
+  updatedAt: string
+  resolvedAt: string | null
+}
+
+export interface TicketMessage {
+  id: number
+  body: string | null
+  type: string
+  senderName: string | null
+  at: string
+  status: MessageStatus | null
+  isRevoked: boolean
+}
+
+export interface TicketEvent {
+  id: number
+  type: 'created' | 'status' | 'priority' | 'assignee' | 'title' | 'description' | 'messages_added' | 'messages_removed'
+  user: { id: number; name: string } | null
+  data: Record<string, unknown>
+  at: string
+}
+
+export interface TicketDetail extends TicketSummary {
+  description: string | null
+  messages: TicketMessage[]
+  events: TicketEvent[]
+}
+
+export interface TicketListResponse {
+  items: TicketSummary[]
+  nextCursor: string | null
+}
+
+export interface TicketMutationResponse {
+  ticket: TicketDetail
+  messageIds: number[]
+  skipped: number
+  conversation: ConversationDetail | null
 }

@@ -11,10 +11,12 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{
   reply: [message: ChatMessage]
-  resolve: [message: ChatMessage, scope: 'single' | 'until_here']
   setStatus: [message: ChatMessage, status: MessageStatus]
   /** Masuk mode pilih dengan pesan ini terpilih. */
   startSelect: [message: ChatMessage]
+  openTicket: [ticketId: number]
+  createTicket: [message: ChatMessage]
+  removeFromTicket: [message: ChatMessage]
   toggleSelect: [message: ChatMessage]
 }>()
 const m = computed(() => props.message)
@@ -47,21 +49,7 @@ const statusItems = computed(() =>
     },
   })),
 )
-const untilHereItem = computed(() =>
-  unresolved.value
-    ? [
-        {
-          label: props.isGroup ? 'Selesaikan sampai sini (pengirim ini)' : 'Selesaikan sampai sini',
-          icon: 'i-lucide-check-check',
-          onSelect: () => emit('resolve', m.value, 'until_here'),
-        },
-      ]
-    : [],
-)
-const statusMenu = computed(() => [
-  [{ label: 'Status pesan', type: 'label' as const }, ...statusItems.value],
-  ...(untilHereItem.value.length ? [untilHereItem.value] : []),
-])
+const statusMenu = computed(() => [[{ label: 'Status pesan', type: 'label' as const }, ...statusItems.value]])
 
 /** Label di bawah bubble: siapa yang menyelesaikan / sedang mengerjakan / sedang mengetes. */
 const statusLabel = computed(() => {
@@ -88,6 +76,14 @@ const toast = useToast()
 const menuItems = computed(() => {
   const groups: Record<string, unknown>[][] = []
   if (status.value) groups.push(...statusMenu.value)
+  if (m.value.ticket) {
+    groups.push([
+      { label: `Lihat tiket #${m.value.ticket.number}`, icon: 'i-lucide-ticket', onSelect: () => emit('openTicket', m.value.ticket!.id) },
+      { label: 'Keluarkan dari tiket', icon: 'i-lucide-ticket-minus', onSelect: () => emit('removeFromTicket', m.value) },
+    ])
+  } else if (resolvable.value) {
+    groups.push([{ label: 'Buat tiket dari pesan ini', icon: 'i-lucide-ticket-plus', onSelect: () => emit('createTicket', m.value) }])
+  }
   const misc: { label: string; icon: string; onSelect: () => void }[] = []
   if (m.value.waMessageId && !m.value.isRevoked)
     misc.push({ label: 'Balas', icon: 'i-lucide-reply', onSelect: () => emit('reply', m.value) })
@@ -281,8 +277,22 @@ function previewFor(type: string) {
       </div>
     </div>
     </UContextMenu>
-    <div v-if="statusLabel" :class="reactionList.length ? 'mt-3.5' : 'mt-0.5'">
-      <UDropdownMenu :items="statusMenu" :disabled="selecting">
+    <div
+      v-if="statusLabel || m.ticket"
+      class="flex flex-wrap items-center gap-x-2 gap-y-0.5"
+      :class="[reactionList.length ? 'mt-3.5' : 'mt-0.5', out ? 'justify-end' : '']"
+    >
+      <button
+        v-if="m.ticket"
+        type="button"
+        class="leading-none"
+        :title="`Buka tiket #${m.ticket.number}`"
+        :disabled="selecting"
+        @click="emit('openTicket', m.ticket.id)"
+      >
+        <TicketBadge :number="m.ticket.number" :status="m.ticket.status" size="xs" />
+      </button>
+      <UDropdownMenu v-if="statusLabel" :items="statusMenu" :disabled="selecting">
         <button
           type="button"
           class="flex items-center gap-1 text-[11px] hover:underline"

@@ -7,6 +7,8 @@ export type BusEvent =
   | { type: 'message.updated'; conversationId: number; messageId: number; direction?: 'in' | 'out' }
   | { type: 'conversation.updated'; conversationId: number }
   | { type: 'conversation.deleted'; conversationId: number }
+  /** Tiket di percakapan ini berubah (dibuat, diubah, dihapus, atau auto-selesai). */
+  | { type: 'tickets.changed'; conversationId: number; ticketId?: number }
   | { type: 'wa.status'; status: string; reason?: string }
   | { type: 'presence'; conversationId: number; users: PresenceUser[] }
   | { type: 'settings.updated'; features: Features; uploadMaxMb: number }

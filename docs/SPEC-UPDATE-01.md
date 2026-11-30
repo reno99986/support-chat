@@ -193,7 +193,8 @@ Ada juga fungsi `recountOpen(conversationId)` (hitung ulang dari tabel `messages
 ### B.10 Tambahan (milestone 8.1)
 
 - **Menu bubble:** klik kanan (PC), tekan lama (HP dan PC, 0,5 detik dengan mouse). Isinya status pesan,
-  "Selesaikan sampai sini", Balas, Salin teks, Pilih beberapa pesan.
+  tiket, Balas, Salin teks, Pilih beberapa pesan. ("Selesaikan sampai sini" dihapus dari UI; endpoint
+  `POST /api/messages/:id/resolve` tetap ada.)
 - **Status pesan (dropdown):** Belum selesai · Sedang dikerjakan · Sedang dites · Selesai. Dikerjakan/dites
   tetap dihitung belum selesai (`open_count`), dengan subtotal `conversations.progress_count` / `testing_count`.
   Kolom `messages.work_status` (`in_progress`|`testing`), `work_status_at`, `work_status_by_user_id`.

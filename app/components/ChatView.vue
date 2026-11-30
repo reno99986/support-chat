@@ -1,6 +1,14 @@
 <script setup lang="ts">
 import { onKeyStroke } from '@vueuse/core'
-import type { ChatMessage, ConversationDetail, MessageListResponse, MessageStatus, ResolveResponse } from '#shared/types/api'
+import type {
+  ChatMessage,
+  ConversationDetail,
+  MessageListResponse,
+  MessageStatus,
+  ResolveResponse,
+  TicketMutationResponse,
+  TicketSummary,
+} from '#shared/types/api'
 
 const props = defineProps<{ conversationId: number }>()
 const emit = defineEmits<{ back: [] }>()
@@ -268,13 +276,6 @@ async function applyResolve(req: Promise<ResolveResponse>, done: (n: number) => 
   }
 }
 
-function resolveOne(m: ChatMessage, scope: 'single' | 'until_here') {
-  return applyResolve(
-    $fetch<ResolveResponse>(`/api/messages/${m.id}/resolve`, { method: 'POST', body: { scope } }),
-    (n) => (n > 1 ? `${n} pesan diselesaikan` : n ? null : 'Pesan sudah selesai'),
-  )
-}
-
 function postStatus(ids: number[], status: MessageStatus) {
   return applyResolve(
     $fetch<ResolveResponse>(`${base.value}/status`, { method: 'POST', body: { messageIds: ids, status } }),
@@ -364,6 +365,21 @@ onKeyStroke('Escape', () => {
   if (selecting.value) exitSelect()
 })
 
+/** Gulir ke pesan dan beri sorotan sebentar. Pesan lama dimuat dulu (sampai beberapa halaman). */
+async function scrollToMessage(id: number, ring = 'ring-warning') {
+  for (let i = 0; i < 10 && !items.value.some((m) => m.id === id) && hasMore.value; i++) await loadOlder()
+  await nextTick()
+  const el = scroller.value?.querySelector<HTMLElement>(`[data-message-id="${id}"]`)
+  if (!el) {
+    toast.add({ title: 'Pesan ada di riwayat lama', description: 'Gulir ke atas untuk memuatnya.', color: 'info' })
+    return
+  }
+  stickToBottom = false
+  el.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  el.classList.add('ring-2', ring, 'rounded-lg')
+  setTimeout(() => el.classList.remove('ring-2', ring, 'rounded-lg'), 1600)
+}
+
 /** Lompat ke pesan belum selesai paling lama yang sudah dimuat. */
 async function jumpToOldestOpen() {
   const first = items.value.find((m) => m.direction === 'in' && !m.isRevoked && !m.resolvedAt)
@@ -371,11 +387,118 @@ async function jumpToOldestOpen() {
     toast.add({ title: 'Pesan belum selesai ada di riwayat lama', description: 'Gulir ke atas untuk memuatnya.', color: 'info' })
     return
   }
-  const el = scroller.value?.querySelector<HTMLElement>(`[data-message-id="${first.id}"]`)
-  el?.scrollIntoView({ block: 'center', behavior: 'smooth' })
-  el?.classList.add('ring-2', 'ring-warning', 'rounded-lg')
-  setTimeout(() => el?.classList.remove('ring-2', 'ring-warning', 'rounded-lg'), 1500)
+  await scrollToMessage(first.id)
 }
+
+// --- tiket ------------------------------------------------------------------------------------------
+const ticketPanel = ref(false)
+const ticketSelected = ref<number | null>(null)
+const ticketCreateOpen = ref(false)
+const ticketCreateMessages = ref<ChatMessage[]>([])
+const activeTickets = ref<TicketSummary[]>([])
+function openTicket(id: number | null) {
+  panelOpen.value = false
+  ticketSelected.value = id
+  ticketPanel.value = true
+}
+/** Di layar < lg panel menutupi chat, jadi ditutup dulu sebelum menggulir ke pesan. */
+function openMessageFromPanel(id: number) {
+  if (!window.matchMedia('(min-width: 1024px)').matches) ticketPanel.value = false
+  if (id) scrollToMessage(id, 'ring-primary')
+}
+function toggleTicketPanel() {
+  if (ticketPanel.value) ticketPanel.value = false
+  else openTicket(null)
+}
+function togglePanel() {
+  ticketPanel.value = false
+  panelOpen.value = !panelOpen.value
+}
+function createTicketFrom(list: ChatMessage[]) {
+  ticketCreateMessages.value = list.filter((m) => m.direction === 'in' && !m.isRevoked)
+  if (!ticketCreateMessages.value.length) {
+    toast.add({ title: 'Pilih pesan masuk untuk dibuat tiket', color: 'warning' })
+    return
+  }
+  ticketCreateOpen.value = true
+}
+function onTicketCreated(res: TicketMutationResponse) {
+  applyTicketMutation(res)
+  exitSelect()
+  openTicket(res.ticket.id)
+}
+function applyTicketMutation(res: TicketMutationResponse) {
+  if (res.conversation) conversation.value = res.conversation
+  if (res.messageIds.length) queueMessages(res.messageIds)
+  if (res.skipped) {
+    toast.add({
+      title: `${res.skipped} pesan tidak ikut berubah status`,
+      description: 'Pesan itu diselesaikan staff lain.',
+      color: 'warning',
+    })
+  }
+}
+async function loadActiveTickets() {
+  activeTickets.value = await $fetch<TicketSummary[]>(`${base.value}/tickets`)
+    .then((list) => list.filter((t) => t.status !== 'resolved'))
+    .catch(() => [])
+}
+async function addSelectedToTicket(ticketId: number) {
+  const ids = selectedMessages.value.filter((m) => m.direction === 'in' && !m.isRevoked && !m.ticket).map((m) => m.id)
+  if (!ids.length) {
+    toast.add({ title: 'Tidak ada pesan yang bisa ditambahkan', description: 'Pesan yang sudah di tiket lain dilewati.', color: 'warning' })
+    return
+  }
+  try {
+    const res = await $fetch<TicketMutationResponse>(`/api/tickets/${ticketId}/messages`, { method: 'POST', body: { messageIds: ids } })
+    applyTicketMutation(res)
+    toast.add({ title: `${ids.length} pesan ditambahkan ke #${res.ticket.number}`, color: 'success' })
+    exitSelect()
+    openTicket(ticketId)
+  } catch (err) {
+    toast.add({ title: 'Gagal menambahkan ke tiket', description: errorOf(err), color: 'error' })
+  }
+}
+async function removeFromTicket(m: ChatMessage) {
+  if (!m.ticket) return
+  try {
+    const res = await $fetch<TicketMutationResponse>(`/api/tickets/${m.ticket.id}/messages`, {
+      method: 'DELETE',
+      body: { messageIds: [m.id] },
+    })
+    applyTicketMutation(res)
+    toast.add({ title: `Pesan dikeluarkan dari #${res.ticket.number}`, color: 'success', duration: 2000 })
+  } catch (err) {
+    toast.add({ title: 'Gagal mengeluarkan dari tiket', description: errorOf(err), color: 'error' })
+  }
+}
+const addToTicketMenu = computed(() => [
+  activeTickets.value.length
+    ? activeTickets.value.map((t) => ({
+        label: `#${t.number} · ${t.title}`,
+        icon: MESSAGE_STATUS[t.status].icon,
+        onSelect: () => addSelectedToTicket(t.id),
+      }))
+    : [{ label: 'Belum ada tiket aktif di chat ini', disabled: true }],
+])
+watch(selecting, (v) => v && loadActiveTickets())
+realtime.on('tickets.changed', (d: { conversationId: number }) => {
+  if (d.conversationId !== props.conversationId) return
+  // Chip tiket di bubble: muat ulang pesan yang punya tiket.
+  queueMessages(items.value.filter((m) => m.ticket).map((m) => m.id))
+  if (selecting.value) loadActiveTickets()
+})
+
+// Dari halaman tiket: /?c=12&m=345 → gulir ke pesan 345.
+const route = useRoute()
+const router = useRouter()
+watch(loading, async (v) => {
+  const m = Number(route.query.m)
+  if (v || !Number.isInteger(m) || m <= 0) return
+  const { m: _m, ...rest } = route.query
+  router.replace({ query: rest })
+  await scrollToMessage(m, 'ring-primary')
+})
 
 /** Label "Diselesaikan oleh" hanya di pesan terakhir dari satu rangkaian yang diselesaikan bersamaan. */
 const resolutionShownIds = computed(() => {
@@ -458,6 +581,28 @@ onBeforeUnmount(() => clearTimeout(fetchTimer))
           >
             <span class="hidden sm:inline">Pilih yang belum selesai</span>
           </UButton>
+          <UFieldGroup size="sm">
+            <UButton
+              icon="i-lucide-ticket-plus"
+              color="neutral"
+              variant="outline"
+              title="Buat tiket dari pesan terpilih"
+              :disabled="!selectedStatusable.length"
+              @click="createTicketFrom(selectedMessages)"
+            >
+              <span class="hidden md:inline">Buat tiket</span>
+            </UButton>
+            <UDropdownMenu :items="addToTicketMenu" :disabled="!selectedStatusable.length">
+              <UButton
+                color="neutral"
+                variant="outline"
+                icon="i-lucide-chevron-down"
+                aria-label="Tambah ke tiket yang ada"
+                title="Tambah ke tiket yang ada"
+                :disabled="!selectedStatusable.length"
+              />
+            </UDropdownMenu>
+          </UFieldGroup>
           <UButton
             icon="i-lucide-copy"
             color="neutral"
@@ -547,13 +692,24 @@ onBeforeUnmount(() => clearTimeout(fetchTimer))
             <template v-if="conversation.lastResolvedAt">, {{ formatTime(conversation.lastResolvedAt) }}</template>
           </span>
           <UButton
+            icon="i-lucide-ticket"
+            color="neutral"
+            :variant="ticketPanel ? 'soft' : 'ghost'"
+            size="sm"
+            :title="`Tiket (${conversation.ticketCount} aktif)`"
+            aria-label="Tiket"
+            @click="toggleTicketPanel"
+          >
+            <span v-if="conversation.ticketCount" class="text-xs">{{ conversation.ticketCount }}</span>
+          </UButton>
+          <UButton
             icon="i-lucide-panel-right"
             color="neutral"
             :variant="panelOpen ? 'soft' : 'ghost'"
             size="sm"
             aria-label="Info & catatan"
             title="Info & catatan"
-            @click="panelOpen = !panelOpen"
+            @click="togglePanel"
           />
           <UDropdownMenu
             v-if="user?.role === 'admin'"
@@ -591,10 +747,12 @@ onBeforeUnmount(() => clearTimeout(fetchTimer))
               :selecting="selecting"
               :selected="selectedIds.has(m.id)"
               @reply="replyTo = $event"
-              @resolve="resolveOne"
               @set-status="setStatusOne"
               @start-select="startSelect"
               @toggle-select="toggleSelect"
+              @open-ticket="openTicket"
+              @create-ticket="(m) => createTicketFrom([m])"
+              @remove-from-ticket="removeFromTicket"
             />
           </div>
         </template>
@@ -617,6 +775,23 @@ onBeforeUnmount(() => clearTimeout(fetchTimer))
     >
       <ConversationPanel :conversation="conversation" @close="panelOpen = false" />
     </aside>
+    <aside
+      v-else-if="ticketPanel && conversation"
+      class="absolute inset-0 z-30 lg:static lg:z-auto lg:w-96 xl:w-[28rem] lg:border-l border-default shrink-0"
+    >
+      <TicketPanel
+        v-model:selected="ticketSelected"
+        :conversation-id="conversation.id"
+        @close="ticketPanel = false"
+        @open-message="openMessageFromPanel"
+      />
+    </aside>
+    <TicketCreateModal
+      v-model:open="ticketCreateOpen"
+      :conversation-id="conversationId"
+      :messages="ticketCreateMessages"
+      @created="onTicketCreated"
+    />
     <DeleteConversationModal
       v-model:open="deleteOpen"
       :conversation="conversation ? { id: conversation.id, title: conversation.title } : null"

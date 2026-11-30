@@ -19,11 +19,14 @@ async function logout() {
         <UIcon name="i-lucide-messages-square" class="size-5 text-primary" />
         <span class="font-semibold">SupportChat</span>
       </NuxtLink>
-      <nav v-if="user?.role === 'admin'" class="flex items-center gap-1">
-        <UButton to="/" size="sm" :variant="route.path.startsWith('/admin') ? 'ghost' : 'soft'" color="neutral" icon="i-lucide-inbox">
+      <nav class="flex items-center gap-1">
+        <UButton to="/" size="sm" :variant="route.path === '/' ? 'soft' : 'ghost'" color="neutral" icon="i-lucide-inbox">
           <span class="hidden sm:inline">Inbox</span>
         </UButton>
-        <UButton to="/admin" size="sm" :variant="route.path.startsWith('/admin') ? 'soft' : 'ghost'" color="neutral" icon="i-lucide-settings">
+        <UButton to="/tickets" size="sm" :variant="route.path.startsWith('/tickets') ? 'soft' : 'ghost'" color="neutral" icon="i-lucide-ticket">
+          <span class="hidden sm:inline">Tiket</span>
+        </UButton>
+        <UButton v-if="user?.role === 'admin'" to="/admin" size="sm" :variant="route.path.startsWith('/admin') ? 'soft' : 'ghost'" color="neutral" icon="i-lucide-settings">
           <span class="hidden sm:inline">Admin</span>
         </UButton>
       </nav>
