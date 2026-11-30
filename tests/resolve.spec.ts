@@ -5,7 +5,7 @@ import type { Db } from '../server/db/client'
 import { conversations, messages, users } from '../server/db/schema'
 import { listConversations } from '../server/services/conversations'
 import { ingestEvent, recordOutgoingMessage, type WebhookEnvelope } from '../server/services/ingest'
-import { resolveAll, resolveMessage, unresolveMessage } from '../server/services/resolve'
+import { resolveAll, resolveMessage, resolveMessages, unresolveMessage } from '../server/services/resolve'
 import { hasTestDb, setupTestDb, truncateAll } from './helpers/db'
 
 const CUSTOMER = '6281111@c.us'
@@ -128,6 +128,27 @@ describe.skipIf(!hasTestDb)('resolve per pesan', () => {
     await unresolveMessage(db, { messageId: id, user: { id: admin, role: 'admin' } })
     expect(await msg('D1')).toMatchObject({ resolvedAt: null, resolvedByUserId: null, resolution: null })
     expect(await conv()).toMatchObject({ openCount: 1, status: 'open' })
+  })
+
+  it('pilih banyak: hanya pesan masuk terbuka di percakapan itu yang diselesaikan', async () => {
+    for (const id of ['M1', 'M2', 'M3']) await ingestEvent(db, incoming(id), opts)
+    await ingestEvent(db, incoming('X1', { chatId: '6283333@c.us', from: '6283333@c.us' }), opts)
+    const c = await conv()
+    const out = await recordOutgoingMessage(db, {
+      conversationId: c.id,
+      waMessageId: 'MOUT',
+      source: 'staff',
+      userId: budi,
+      type: 'text',
+      body: 'ok',
+      at: new Date(),
+    })
+    const ids = [(await msg('M1')).id, (await msg('M3')).id, out.id, (await msg('X1')).id, (await msg('M1')).id]
+    const res = await resolveMessages(db, { conversationId: c.id, messageIds: ids, userId: sari })
+    expect(res.messageIds.sort()).toEqual([(await msg('M1')).id, (await msg('M3')).id].sort())
+    expect((await msg('M2')).resolvedAt).toBeNull()
+    expect((await msg('X1')).resolvedAt).toBeNull()
+    expect(await conv()).toMatchObject({ openCount: 1, status: 'open', lastResolvedByUserId: sari })
   })
 
   it('resolve-all dan dua staff bersamaan tetap konsisten', async () => {

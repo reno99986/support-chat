@@ -127,6 +127,28 @@ export async function resolveAll(
   })
 }
 
+/** Selesaikan pesan-pesan pilihan (mode pilih banyak). Id yang bukan pesan masuk terbuka diabaikan. */
+export async function resolveMessages(
+  db: Db,
+  input: { conversationId: number; messageIds: number[]; userId: number; now?: Date },
+): Promise<ResolveResult> {
+  return db.transaction(async (tx) => {
+    const [c] = await tx
+      .select({ id: conversations.id })
+      .from(conversations)
+      .where(eq(conversations.id, input.conversationId))
+      .for('update')
+      .limit(1)
+    if (!c) throw new ResolveError(404, 'Percakapan tidak ditemukan')
+    const ids = [...new Set(input.messageIds)]
+    const messageIds = ids.length
+      ? await markResolved(tx, c.id, inArray(messages.id, ids), input.userId, input.now ?? new Date())
+      : []
+    await recountOpen(tx, c.id)
+    return { conversationId: c.id, messageIds }
+  })
+}
+
 /** Batalkan resolve. Hanya penyelesainya atau admin; pesan tanpa penyelesai (riwayat/legacy) boleh siapa saja. */
 export async function unresolveMessage(
   db: Db,

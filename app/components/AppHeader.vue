@@ -13,8 +13,8 @@ async function logout() {
 </script>
 
 <template>
-  <header class="flex items-center justify-between gap-4 border-b border-default px-4 h-14 shrink-0">
-    <div class="flex items-center gap-4">
+  <header class="flex items-center justify-between gap-2 sm:gap-4 border-b border-default px-4 h-14 shrink-0">
+    <div class="flex items-center gap-2 sm:gap-4 min-w-0">
       <NuxtLink to="/" class="flex items-center gap-2">
         <UIcon name="i-lucide-messages-square" class="size-5 text-primary" />
         <span class="font-semibold">SupportChat</span>
@@ -28,7 +28,7 @@ async function logout() {
         </UButton>
       </nav>
     </div>
-    <div class="flex items-center gap-3">
+    <div class="flex items-center gap-1 sm:gap-3 shrink-0">
       <NotificationMenu />
       <span class="text-sm hidden sm:inline">{{ user?.name }}</span>
       <UBadge :color="user?.role === 'admin' ? 'primary' : 'neutral'" variant="subtle">

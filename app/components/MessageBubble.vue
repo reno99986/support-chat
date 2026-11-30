@@ -1,11 +1,21 @@
 <script setup lang="ts">
 import type { ChatMessage } from '#shared/types/api'
 
-const props = defineProps<{ message: ChatMessage; isGroup: boolean; showResolution?: boolean }>()
+const props = defineProps<{
+  message: ChatMessage
+  isGroup: boolean
+  showResolution?: boolean
+  /** Mode pilih banyak aktif di ChatView. */
+  selecting?: boolean
+  selected?: boolean
+}>()
 const emit = defineEmits<{
   reply: [message: ChatMessage]
   resolve: [message: ChatMessage, scope: 'single' | 'until_here']
   unresolve: [message: ChatMessage]
+  /** Masuk mode pilih dengan pesan ini terpilih. */
+  startSelect: [message: ChatMessage]
+  toggleSelect: [message: ChatMessage]
 }>()
 const m = computed(() => props.message)
 const out = computed(() => m.value.direction === 'out')
@@ -32,6 +42,74 @@ const resolutionLabel = computed(() => {
 const canUndo = computed(
   () => !m.value.resolvedBy || m.value.resolvedBy.id === user.value?.id || user.value?.role === 'admin',
 )
+/** Menu klik kanan (PC) / tekan lama (HP) di bubble. */
+const toast = useToast()
+const menuItems = computed(() => {
+  const groups: { label: string; icon: string; color?: 'success'; onSelect: () => void }[][] = []
+  if (unresolved.value) groups.push(resolveItems.value.map((i) => ({ ...i, color: 'success' as const })))
+  else if (resolutionLabel.value && canUndo.value)
+    groups.push([{ label: 'Batalkan selesai', icon: 'i-lucide-undo-2', onSelect: () => emit('unresolve', m.value) }])
+  const misc: { label: string; icon: string; onSelect: () => void }[] = []
+  if (m.value.waMessageId && !m.value.isRevoked)
+    misc.push({ label: 'Balas', icon: 'i-lucide-reply', onSelect: () => emit('reply', m.value) })
+  if (m.value.body && !m.value.isRevoked)
+    misc.push({ label: 'Salin teks', icon: 'i-lucide-copy', onSelect: copyText })
+  if (!m.value.isRevoked)
+    misc.push({ label: 'Pilih beberapa pesan', icon: 'i-lucide-list-checks', onSelect: () => emit('startSelect', m.value) })
+  if (misc.length) groups.push(misc)
+  return groups
+})
+
+/**
+ * Tekan lama dengan mouse/pen juga membuka menu (di layar sentuh sudah ditangani UContextMenu).
+ * Caranya: setelah 500 ms kirim event `contextmenu` di titik kursor ke bubble.
+ */
+const LONG_PRESS_MS = 500
+let pressTimer: ReturnType<typeof setTimeout> | undefined
+let pressStart: { x: number; y: number } | null = null
+function cancelPress() {
+  clearTimeout(pressTimer)
+  pressStart = null
+}
+function onPointerDown(e: PointerEvent) {
+  if (props.selecting || e.pointerType === 'touch' || e.button !== 0) return
+  pressStart = { x: e.clientX, y: e.clientY }
+  const target = e.currentTarget as HTMLElement
+  pressTimer = setTimeout(() => {
+    if (!pressStart) return
+    const { x, y } = pressStart
+    pressStart = null
+    // Lepas tombol mouse setelah menu terbuka jangan sampai memilih item menu / mengklik bubble.
+    const swallow = (ev: Event) => {
+      ev.stopPropagation()
+      ev.preventDefault()
+    }
+    window.addEventListener('pointerup', swallow, { capture: true, once: true })
+    window.addEventListener('click', swallow, { capture: true, once: true })
+    setTimeout(() => window.removeEventListener('click', swallow, { capture: true }), 600)
+    target.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: x, clientY: y }))
+  }, LONG_PRESS_MS)
+}
+function onPointerMove(e: PointerEvent) {
+  if (pressStart && Math.hypot(e.clientX - pressStart.x, e.clientY - pressStart.y) > 6) cancelPress()
+}
+onBeforeUnmount(cancelPress)
+
+/** Di mode pilih, klik di mana saja pada baris memilih/membatalkan pilihan (bukan membuka lampiran). */
+function onRowClickCapture(e: MouseEvent) {
+  if (!props.selecting) return
+  e.preventDefault()
+  e.stopPropagation()
+  if (!m.value.isRevoked) emit('toggleSelect', m.value)
+}
+async function copyText() {
+  try {
+    await navigator.clipboard.writeText(m.value.body ?? '')
+    toast.add({ title: 'Teks disalin', color: 'success', duration: 1500 })
+  } catch {
+    toast.add({ title: 'Gagal menyalin', color: 'error' })
+  }
+}
 const resolvedTitle = computed(() =>
   m.value.resolvedAt
     ? new Date(m.value.resolvedAt).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })
@@ -89,9 +167,26 @@ function previewFor(type: string) {
 </script>
 
 <template>
-  <div class="group flex items-center gap-1" :class="out ? 'justify-end' : 'justify-start'">
+  <div
+    class="group relative flex items-center gap-1 rounded-lg transition-colors"
+    :class="[
+      out ? 'justify-end' : 'justify-start',
+      selecting ? 'cursor-pointer select-none -mx-2 px-2 py-0.5' : '',
+      selecting && selected ? 'bg-primary/10' : '',
+    ]"
+    :aria-selected="selecting ? !!selected : undefined"
+    @click.capture="onRowClickCapture"
+  >
+    <span
+      v-if="selecting && !m.isRevoked"
+      class="shrink-0 flex items-center justify-center size-5 rounded-full border-2"
+      :class="[selected ? 'bg-primary border-primary text-inverted' : 'border-accented bg-default', out ? 'order-first mr-auto' : '']"
+      aria-hidden="true"
+    >
+      <UIcon v-if="selected" name="i-lucide-check" class="size-3.5" />
+    </span>
     <UButton
-      v-if="out && m.waMessageId && !m.isRevoked"
+      v-if="!selecting && out && m.waMessageId && !m.isRevoked"
       class="opacity-0 group-hover:opacity-100 focus:opacity-100"
       icon="i-lucide-reply"
       size="xs"
@@ -101,9 +196,15 @@ function previewFor(type: string) {
       @click="emit('reply', m)"
     />
     <div class="flex flex-col max-w-[80%] sm:max-w-[65%]" :class="out ? 'items-end' : 'items-start'">
+    <UContextMenu :items="menuItems" :disabled="selecting || !menuItems.length">
     <div
-      class="relative max-w-full rounded-lg px-3 py-1.5 shadow-xs"
+      class="relative max-w-full rounded-lg px-3 py-1.5 shadow-xs bubble-touch"
       :class="[out ? 'bg-primary/15' : 'bg-elevated', unresolved ? 'border-l-3 border-warning' : '']"
+      @pointerdown="onPointerDown"
+      @pointermove="onPointerMove"
+      @pointerup="cancelPress"
+      @pointerleave="cancelPress"
+      @pointercancel="cancelPress"
     >
       <div v-if="isGroup && !out" class="text-xs font-medium text-primary mb-0.5 truncate">
         {{ m.senderName ?? m.senderWaId }}
@@ -145,6 +246,7 @@ function previewFor(type: string) {
         </span>
       </div>
     </div>
+    </UContextMenu>
     <div v-if="showResolution && resolutionLabel" :class="reactionList.length ? 'mt-3.5' : 'mt-0.5'">
       <UDropdownMenu
         v-if="canUndo"
@@ -171,7 +273,7 @@ function previewFor(type: string) {
     </div>
     </div>
     <UButton
-      v-if="!out && m.waMessageId && !m.isRevoked"
+      v-if="!selecting && !out && m.waMessageId && !m.isRevoked"
       class="opacity-0 group-hover:opacity-100 focus:opacity-100"
       icon="i-lucide-reply"
       size="xs"
@@ -180,7 +282,7 @@ function previewFor(type: string) {
       aria-label="Balas pesan ini"
       @click="emit('reply', m)"
     />
-    <UDropdownMenu v-if="unresolved" :items="resolveItems">
+    <UDropdownMenu v-if="!selecting && unresolved" :items="resolveItems">
       <UButton
         class="opacity-0 group-hover:opacity-100 focus:opacity-100 data-[state=open]:opacity-100 [@media(hover:none)]:opacity-100"
         icon="i-lucide-circle-check"
@@ -193,3 +295,14 @@ function previewFor(type: string) {
     </UDropdownMenu>
   </div>
 </template>
+
+<style scoped>
+/* Di layar sentuh, tekan lama membuka menu, bukan seleksi teks / callout iOS. */
+@media (hover: none) {
+  .bubble-touch {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+}
+</style>

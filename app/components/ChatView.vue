@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { onKeyStroke } from '@vueuse/core'
 import type { ChatMessage, ConversationDetail, MessageListResponse, ResolveResponse } from '#shared/types/api'
 
 const props = defineProps<{ conversationId: number }>()
@@ -267,6 +268,65 @@ async function resolveAllOpen() {
   resolving.value = false
 }
 
+// --- pilih banyak pesan -----------------------------------------------------------------------------
+const selecting = ref(false)
+const selectedIds = ref(new Set<number>())
+const selectedMessages = computed(() => items.value.filter((m) => selectedIds.value.has(m.id)))
+/** Yang benar-benar bisa diselesaikan dari pilihan: pesan masuk yang masih terbuka. */
+const selectedOpen = computed(() =>
+  selectedMessages.value.filter((m) => m.direction === 'in' && !m.isRevoked && !m.resolvedAt),
+)
+function startSelect(m: ChatMessage) {
+  selecting.value = true
+  selectedIds.value = new Set([m.id])
+}
+function toggleSelect(m: ChatMessage) {
+  const next = new Set(selectedIds.value)
+  if (next.has(m.id)) next.delete(m.id)
+  else next.add(m.id)
+  selectedIds.value = next
+}
+function exitSelect() {
+  selecting.value = false
+  selectedIds.value = new Set()
+}
+function selectAllOpen() {
+  selectedIds.value = new Set(
+    items.value.filter((m) => m.direction === 'in' && !m.isRevoked && !m.resolvedAt).map((m) => m.id),
+  )
+}
+async function resolveSelected() {
+  const ids = selectedOpen.value.map((m) => m.id)
+  if (!ids.length) return
+  resolving.value = true
+  await applyResolve(
+    $fetch<ResolveResponse>(`${base.value}/resolve`, { method: 'POST', body: { messageIds: ids } }),
+    (n) => (n ? `${n} pesan diselesaikan` : 'Pesan sudah selesai'),
+  )
+  resolving.value = false
+  exitSelect()
+}
+async function copySelected() {
+  const lines = selectedMessages.value
+    .filter((m) => m.body && !m.isRevoked)
+    .map((m) => {
+      const who = m.direction === 'out' ? (m.user?.name ?? 'Kita') : (m.senderName ?? conversation.value?.title ?? 'Pelanggan')
+      return `[${formatTime(m.at)}] ${who}: ${m.body}`
+    })
+  if (!lines.length) return
+  try {
+    await navigator.clipboard.writeText(lines.join('\n'))
+    toast.add({ title: `${lines.length} pesan disalin`, color: 'success', duration: 1500 })
+    exitSelect()
+  } catch {
+    toast.add({ title: 'Gagal menyalin', color: 'error' })
+  }
+}
+watch(() => props.conversationId, exitSelect)
+onKeyStroke('Escape', () => {
+  if (selecting.value) exitSelect()
+})
+
 /** Lompat ke pesan belum selesai paling lama yang sudah dimuat. */
 async function jumpToOldestOpen() {
   const first = items.value.find((m) => m.direction === 'in' && !m.isRevoked && !m.resolvedAt)
@@ -334,6 +394,7 @@ onBeforeUnmount(() => clearTimeout(fetchTimer))
       </div>
       <div class="flex items-center gap-3 px-3 h-14 border-b border-default shrink-0">
         <UButton
+          v-if="!selecting"
           class="md:hidden"
           icon="i-lucide-arrow-left"
           color="neutral"
@@ -341,7 +402,47 @@ onBeforeUnmount(() => clearTimeout(fetchTimer))
           aria-label="Kembali"
           @click="emit('back')"
         />
-        <template v-if="conversation">
+        <template v-if="conversation && selecting">
+          <UButton icon="i-lucide-x" color="neutral" variant="ghost" aria-label="Batal pilih" title="Batal (Esc)" @click="exitSelect" />
+          <div class="min-w-0 flex-1">
+            <div class="font-medium truncate">{{ selectedIds.size }} dipilih</div>
+            <div class="text-xs text-muted truncate">
+              <template v-if="selectedOpen.length">{{ selectedOpen.length }} belum selesai</template>
+              <template v-else>Ketuk pesan untuk memilih</template>
+            </div>
+          </div>
+          <UButton
+            icon="i-lucide-list-checks"
+            color="neutral"
+            variant="ghost"
+            size="sm"
+            title="Pilih semua yang belum selesai"
+            @click="selectAllOpen"
+          >
+            <span class="hidden sm:inline">Pilih yang belum selesai</span>
+          </UButton>
+          <UButton
+            icon="i-lucide-copy"
+            color="neutral"
+            variant="ghost"
+            size="sm"
+            aria-label="Salin"
+            title="Salin teks pesan terpilih"
+            :disabled="!selectedMessages.some((m) => m.body && !m.isRevoked)"
+            @click="copySelected"
+          />
+          <UButton
+            icon="i-lucide-check-check"
+            color="success"
+            size="sm"
+            :loading="resolving"
+            :disabled="!selectedOpen.length"
+            @click="resolveSelected"
+          >
+            <span class="hidden sm:inline">Selesaikan</span><template v-if="selectedOpen.length">&nbsp;({{ selectedOpen.length }})</template>
+          </UButton>
+        </template>
+        <template v-else-if="conversation">
           <UAvatar
             :text="isGroup ? undefined : initials(conversation.title)"
             :icon="isGroup ? 'i-lucide-users' : undefined"
@@ -420,9 +521,13 @@ onBeforeUnmount(() => clearTimeout(fetchTimer))
               :message="m"
               :is-group="isGroup"
               :show-resolution="resolutionShownIds.has(m.id)"
+              :selecting="selecting"
+              :selected="selectedIds.has(m.id)"
               @reply="replyTo = $event"
               @resolve="resolveOne"
               @unresolve="unresolveOne"
+              @start-select="startSelect"
+              @toggle-select="toggleSelect"
             />
           </div>
         </template>
