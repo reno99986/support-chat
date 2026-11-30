@@ -76,16 +76,22 @@ export const conversations = mysqlTable(
     lastResolvedByUserId: ref('last_resolved_by_user_id').references(() => users.id, {
       onDelete: 'set null',
     }),
+    /** Di Sampah sejak (soft delete). chat_id tetap unik, jadi pesan baru memulihkan percakapan ini. */
+    deletedAt: ts('deleted_at'),
+    deletedByUserId: ref('deleted_by_user_id').references(() => users.id, { onDelete: 'set null' }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [index('conversations_status_last_idx').on(t.status, t.lastMessageAt)],
+  (t) => [
+    index('conversations_status_last_idx').on(t.status, t.lastMessageAt),
+    index('conversations_deleted_idx').on(t.deletedAt),
+  ],
 )
 
 export const ACK_STATUSES = ['pending', 'sent', 'delivered', 'read', 'failed'] as const
-/** staff: diselesaikan staff · auto_import: aturan sinkron riwayat · legacy: migrasi data sebelum resolve per pesan */
+/** staff: diselesaikan staff · ticket: lewat tiket · auto_import: aturan sinkron riwayat · legacy: migrasi data sebelum resolve per pesan */
 export const WORK_STATUSES = ['in_progress', 'testing'] as const
-export const RESOLUTIONS = ['staff', 'auto_import', 'legacy'] as const
+export const RESOLUTIONS = ['staff', 'auto_import', 'legacy', 'ticket'] as const
 
 export const messages = mysqlTable(
   'messages',
@@ -116,11 +122,15 @@ export const messages = mysqlTable(
     workStatus: mysqlEnum('work_status', WORK_STATUSES),
     workStatusAt: ts('work_status_at'),
     workStatusByUserId: ref('work_status_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+    /** Di Sampah sejak (soft delete per pesan). */
+    deletedAt: ts('deleted_at'),
+    deletedByUserId: ref('deleted_by_user_id').references(() => users.id, { onDelete: 'set null' }),
     createdAt: createdAt(),
   },
   (t) => [
     index('messages_conversation_time_idx').on(t.conversationId, t.waTimestamp),
     index('messages_conversation_resolved_idx').on(t.conversationId, t.resolvedAt),
+    index('messages_conversation_deleted_idx').on(t.conversationId, t.deletedAt),
   ],
 )
 
@@ -151,7 +161,9 @@ export const notes = mysqlTable('notes', {
   createdAt: createdAt(),
 })
 
-export const TICKET_STATUSES = ['open', 'in_progress', 'testing', 'resolved'] as const
+export const TICKET_STATUSES = ['open', 'in_progress', 'testing', 'resolved', 'cancelled'] as const
+/** Tiket aktif dihitung sebagai 1 "belum selesai" dan mengunci status pesan-pesannya. */
+export const ACTIVE_TICKET_STATUSES = ['open', 'in_progress', 'testing'] as const
 export const TICKET_PRIORITIES = ['low', 'normal', 'high', 'urgent'] as const
 export const TICKET_EVENT_TYPES = [
   'created',

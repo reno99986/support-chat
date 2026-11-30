@@ -113,11 +113,14 @@ async function flush() {
   }
   sortItems()
 }
-realtime.on('conversation.updated', (d: { conversationId: number }) => {
+function queueConversation(d: { conversationId: number }) {
   pending.add(d.conversationId)
   clearTimeout(timer)
   timer = setTimeout(flush, 150)
-})
+}
+realtime.on('conversation.updated', queueConversation)
+// Dipulihkan dari Sampah (manual atau otomatis karena pesan baru): muncul lagi di daftar.
+realtime.on('conversation.restored', queueConversation)
 realtime.on('reconnect', refresh)
 onBeforeUnmount(() => clearTimeout(timer))
 
@@ -136,21 +139,21 @@ async function onCreated(id: number) {
   emit('select', id)
 }
 
-// --- hapus percakapan (admin, lewat klik kanan / tekan lama di daftar) ------------------------------
-const deleteOpen = ref(false)
-const deleteTarget = ref<{ id: number; title: string } | null>(null)
+// --- pindahkan ke Sampah (admin, lewat klik kanan / tekan lama di daftar) ---------------------------
+const trash = useTrash()
 function listMenu(c: ConversationSummary) {
   return [
     [{ label: 'Buka', icon: 'i-lucide-message-square', onSelect: () => emit('select', c.id) }],
     [
       {
-        label: 'Hapus percakapan',
+        label: 'Pindahkan ke Sampah',
         icon: 'i-lucide-trash-2',
         color: 'error' as const,
-        onSelect: () => {
-          deleteTarget.value = { id: c.id, title: c.title }
-          deleteOpen.value = true
-        },
+        onSelect: () =>
+          trash.trashConversation(
+            { id: c.id, title: c.title },
+            { onTrashed: () => removeItem(c.id) },
+          ),
       },
     ],
   ]
@@ -266,6 +269,5 @@ function onScroll(e: Event) {
       <div v-if="loadingMore" class="p-3 text-center text-muted text-xs">Memuat…</div>
     </div>
     <NewChatModal v-model:open="newChatOpen" @created="onCreated" />
-    <DeleteConversationModal v-model:open="deleteOpen" :conversation="deleteTarget" @deleted="removeItem" />
   </div>
 </template>

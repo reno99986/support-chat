@@ -7,7 +7,7 @@ const bodySchema = z
     description: z.string().max(5000).nullable(),
     priority: z.enum(['low', 'normal', 'high', 'urgent']),
     assigneeUserId: z.number().int().positive().nullable(),
-    status: z.enum(['open', 'in_progress', 'testing', 'resolved']),
+    status: z.enum(['open', 'in_progress', 'testing', 'resolved', 'cancelled']),
   })
   .partial()
 

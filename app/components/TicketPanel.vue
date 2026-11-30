@@ -24,8 +24,8 @@ realtime.on('tickets.changed', (d: { conversationId: number }) => {
 })
 realtime.on('reconnect', load)
 
-const active = computed(() => items.value.filter((t) => t.status !== 'resolved'))
-const resolved = computed(() => items.value.filter((t) => t.status === 'resolved'))
+const active = computed(() => items.value.filter((t) => isActiveTicket(t.status)))
+const resolved = computed(() => items.value.filter((t) => !isActiveTicket(t.status)))
 </script>
 
 <template>
@@ -75,7 +75,7 @@ const resolved = computed(() => items.value.filter((t) => t.status === 'resolved
             </div>
             <div class="text-sm font-medium line-clamp-2">{{ t.title }}</div>
             <div class="text-xs text-muted">
-              {{ MESSAGE_STATUS[t.status].label }} · {{ t.messageCount }} pesan ·
+              {{ TICKET_STATUS[t.status].label }} · {{ t.messageCount }} pesan ·
               {{ t.assignee ? t.assignee.name : 'belum ada penanggung jawab' }}
             </div>
           </button>
@@ -87,7 +87,7 @@ const resolved = computed(() => items.value.filter((t) => t.status === 'resolved
             :icon="showResolved ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'"
             @click="showResolved = !showResolved"
           >
-            {{ resolved.length }} tiket selesai
+            {{ resolved.length }} tiket selesai / dibatalkan
           </UButton>
           <template v-if="showResolved">
             <button

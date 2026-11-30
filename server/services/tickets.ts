@@ -1,9 +1,10 @@
 /**
- * Tiket (SPEC-UPDATE-02 §E): beberapa pesan masuk dari satu percakapan dikelompokkan jadi satu masalah.
- * Status tiket menggerakkan status pesan-pesannya lewat `setMessagesStatusTx`, jadi `open_count` dan
- * label "Diselesaikan oleh" tetap dihitung dari pesan.
+ * Tiket (SPEC-UPDATE-02 §E, milestone 12 §B): beberapa pesan masuk dari satu percakapan jadi satu masalah.
+ * Tiket aktif dihitung sebagai satu "belum selesai" dan mengunci status pesannya; status tiket diteruskan
+ * ke pesan lewat `setMessagesStatusTx({ viaTicket })`. Tiket dibatalkan / dihapus → pesannya kembali
+ * jadi pesan lepas dengan status terakhirnya.
  */
-import { and, desc, eq, inArray, like, lt, or, sql, type SQL } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNull, like, lt, or, sql, type SQL } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/mysql-core'
 import type { Db } from '../db/client'
 import {
@@ -13,11 +14,13 @@ import {
   ticketEvents,
   ticketMessages,
   tickets,
+  ACTIVE_TICKET_STATUSES,
   TICKET_PRIORITIES,
   users,
 } from '../db/schema'
+import { notDeleted } from '../db/soft-delete'
 import type { DbOrTx } from './ingest'
-import { ResolveError, setMessagesStatusTx, type MessageStatus } from './resolve'
+import { recomputeConversationCounts, ResolveError, setMessagesStatusTx, type MessageStatus } from './resolve'
 import { parseTicketNumber, ticketNumber } from './ticket-number'
 import type {
   TicketDetail,
@@ -30,6 +33,8 @@ import type {
 export { ResolveError as TicketError }
 
 type Actor = { id: number; role: 'admin' | 'staff' }
+export type TicketStatus = MessageStatus | 'cancelled'
+const ACTIVE_SQL = sql`${tickets.status} IN (${sql.join(ACTIVE_TICKET_STATUSES.map((s) => sql`${s}`), sql`, `)})`
 
 export { ticketNumber, parseTicketNumber }
 
@@ -40,37 +45,55 @@ const resolver = alias(users, 'ticket_resolver')
 
 // --- validasi pesan --------------------------------------------------------------------------------
 
-/** Pastikan pesan-pesan masuk, tidak ditarik, ada di percakapan ini, dan belum ada di tiket lain. */
-async function checkMessages(tx: DbOrTx, conversationId: number, messageIds: number[], ownTicketId?: number) {
+/**
+ * Pastikan pesan-pesan masuk, tidak ditarik / di Sampah, ada di percakapan ini, dan belum ada di tiket lain.
+ * Pesan dari tiket yang dibatalkan boleh dipindah: link lamanya dilepas (tercatat di tiket lama).
+ */
+async function checkMessages(tx: DbOrTx, conversationId: number, messageIds: number[], user: Actor, ownTicketId?: number) {
   const ids = [...new Set(messageIds)]
   if (!ids.length) throw new ResolveError(400, 'Pilih minimal satu pesan')
   const rows = await tx
-    .select({ id: messages.id, ticketId: ticketMessages.ticketId })
+    .select({ id: messages.id, ticketId: ticketMessages.ticketId, ticketStatus: tickets.status })
     .from(messages)
     .leftJoin(ticketMessages, eq(ticketMessages.messageId, messages.id))
+    .leftJoin(tickets, eq(tickets.id, ticketMessages.ticketId))
     .where(
       and(
         inArray(messages.id, ids),
         eq(messages.conversationId, conversationId),
         eq(messages.direction, 'in'),
         eq(messages.isRevoked, false),
+        notDeleted(messages),
       ),
     )
     .for('update')
   if (rows.length !== ids.length) {
     throw new ResolveError(400, 'Hanya pesan masuk (yang tidak dihapus) dari percakapan ini yang bisa masuk tiket')
   }
-  const taken = [...new Set(rows.filter((r) => r.ticketId && r.ticketId !== ownTicketId).map((r) => r.ticketId!))]
+  const other = rows.filter((r) => r.ticketId && r.ticketId !== ownTicketId)
+  const taken = [...new Set(other.filter((r) => r.ticketStatus !== 'cancelled').map((r) => r.ticketId!))]
   if (taken.length) {
     throw new ResolveError(409, `Sebagian pesan sudah ada di tiket ${taken.map((id) => `#${ticketNumber(id)}`).join(', ')}`)
+  }
+  const moved = new Map<number, number[]>()
+  for (const r of other) moved.set(r.ticketId!, [...(moved.get(r.ticketId!) ?? []), r.id])
+  for (const [ticketId, mids] of moved) {
+    await tx.delete(ticketMessages).where(inArray(ticketMessages.messageId, mids))
+    await tx.insert(ticketEvents).values({ ticketId, userId: user.id, type: 'messages_removed', data: { messageIds: mids, moved: true } })
   }
   return rows.filter((r) => r.ticketId !== ownTicketId).map((r) => r.id)
 }
 
 async function lockTicket(tx: DbOrTx, ticketId: number) {
-  const [t] = await tx.select().from(tickets).where(eq(tickets.id, ticketId)).for('update').limit(1)
+  const [t] = await tx
+    .select({ t: tickets })
+    .from(tickets)
+    .innerJoin(conversations, eq(conversations.id, tickets.conversationId))
+    .where(and(eq(tickets.id, ticketId), notDeleted(conversations)))
+    .for('update')
+    .limit(1)
   if (!t) throw new ResolveError(404, 'Tiket tidak ditemukan')
-  return t
+  return t.t
 }
 
 async function ticketMessageIds(tx: DbOrTx, ticketId: number) {
@@ -78,10 +101,10 @@ async function ticketMessageIds(tx: DbOrTx, ticketId: number) {
   return rows.map((r) => r.id)
 }
 
-/** Status tiket diterapkan ke pesan-pesannya. Pesan yang tidak boleh diubah user ini dilewati. */
-async function applyStatusToMessages(tx: DbOrTx, conversationId: number, ids: number[], status: MessageStatus, user: Actor) {
-  if (!ids.length) return { messageIds: [] as number[], skipped: 0 }
-  const res = await setMessagesStatusTx(tx, { conversationId, messageIds: ids, status, user })
+/** Status tiket diterapkan ke pesan-pesannya. Tiket dibatalkan: pesan tetap dengan status terakhirnya. */
+async function applyStatusToMessages(tx: DbOrTx, conversationId: number, ids: number[], status: TicketStatus, user: Actor) {
+  if (!ids.length || status === 'cancelled') return { messageIds: [] as number[], skipped: 0 }
+  const res = await setMessagesStatusTx(tx, { conversationId, messageIds: ids, status, user, viaTicket: true })
   return { messageIds: res.messageIds, skipped: res.skipped }
 }
 
@@ -118,11 +141,11 @@ export async function createTicket(
     const [c] = await tx
       .select({ id: conversations.id })
       .from(conversations)
-      .where(eq(conversations.id, input.conversationId))
+      .where(and(eq(conversations.id, input.conversationId), notDeleted(conversations)))
       .for('update')
       .limit(1)
     if (!c) throw new ResolveError(404, 'Percakapan tidak ditemukan')
-    const ids = await checkMessages(tx, c.id, input.messageIds)
+    const ids = await checkMessages(tx, c.id, input.messageIds, input.user)
     const assigneeUserId = input.assigneeUserId === undefined ? input.user.id : input.assigneeUserId
     await assertAssignee(tx, assigneeUserId)
     const status = input.status ?? 'in_progress'
@@ -150,6 +173,7 @@ export async function createTicket(
       data: { messageIds: ids, status, priority: input.priority ?? 'normal', assigneeUserId },
     })
     const applied = await applyStatusToMessages(tx, c.id, ids, status, input.user)
+    await recomputeConversationCounts(tx, c.id)
     return { ticketId: id, conversationId: c.id, messageIds: ids, skipped: applied.skipped }
   })
 }
@@ -166,7 +190,7 @@ export async function updateTicket(
       description?: string | null
       priority?: TicketPriority
       assigneeUserId?: number | null
-      status?: MessageStatus
+      status?: TicketStatus
     }
   },
 ): Promise<TicketMutation> {
@@ -215,6 +239,9 @@ export async function updateTicket(
     if (set.status) {
       const ids = await ticketMessageIds(tx, t.id)
       ;({ messageIds, skipped } = await applyStatusToMessages(tx, t.conversationId, ids, set.status, user))
+      // Dibatalkan / dibuka dari batal: pesan berpindah antara "lepas" dan "terkunci" — ChatView perlu memuat ulang.
+      if (set.status === 'cancelled' || t.status === 'cancelled') messageIds = [...new Set([...messageIds, ...ids])]
+      await recomputeConversationCounts(tx, t.conversationId)
     }
     return { ticketId: t.id, conversationId: t.conversationId, messageIds, skipped }
   })
@@ -226,11 +253,12 @@ export async function addTicketMessages(
 ): Promise<TicketMutation> {
   return db.transaction(async (tx) => {
     const t = await lockTicket(tx, input.ticketId)
-    const ids = await checkMessages(tx, t.conversationId, input.messageIds, t.id)
+    const ids = await checkMessages(tx, t.conversationId, input.messageIds, input.user, t.id)
     if (!ids.length) return { ticketId: t.id, conversationId: t.conversationId, messageIds: [], skipped: 0 }
     await tx.insert(ticketMessages).values(ids.map((messageId) => ({ ticketId: t.id, messageId })))
     await tx.insert(ticketEvents).values({ ticketId: t.id, userId: input.user.id, type: 'messages_added', data: { messageIds: ids } })
     const applied = await applyStatusToMessages(tx, t.conversationId, ids, t.status, input.user)
+    await recomputeConversationCounts(tx, t.conversationId)
     return { ticketId: t.id, conversationId: t.conversationId, messageIds: ids, skipped: applied.skipped }
   })
 }
@@ -250,6 +278,7 @@ export async function removeTicketMessages(
     if (ids.length) {
       await tx.delete(ticketMessages).where(and(eq(ticketMessages.ticketId, t.id), inArray(ticketMessages.messageId, ids)))
       await tx.insert(ticketEvents).values({ ticketId: t.id, userId: input.user.id, type: 'messages_removed', data: { messageIds: ids } })
+      await recomputeConversationCounts(tx, t.conversationId)
     }
     return { ticketId: t.id, conversationId: t.conversationId, messageIds: ids, skipped: 0 }
   })
@@ -262,6 +291,7 @@ export async function deleteTicket(db: Db, ticketId: number): Promise<TicketMuta
     if (!t) return null
     const ids = await ticketMessageIds(tx, t.id)
     await tx.delete(tickets).where(eq(tickets.id, t.id))
+    await recomputeConversationCounts(tx, t.conversationId)
     return { ticketId: t.id, conversationId: t.conversationId, messageIds: ids, skipped: 0 }
   })
 }
@@ -289,7 +319,8 @@ const summaryColumns = {
   contactDisplayName: contacts.displayName,
   contactPushName: contacts.pushName,
   contactPhone: contacts.phone,
-  messageCount: sql<number>`(SELECT COUNT(*) FROM ${ticketMessages} WHERE ${ticketMessages.ticketId} = ${tickets.id})`,
+  messageCount: sql<number>`(SELECT COUNT(*) FROM ${ticketMessages} INNER JOIN ${messages} ON ${messages.id} = ${ticketMessages.messageId}
+    WHERE ${ticketMessages.ticketId} = ${tickets.id} AND ${messages.deletedAt} IS NULL)`,
 }
 
 type Row = { [K in keyof typeof summaryColumns]: unknown }
@@ -307,7 +338,7 @@ function toSummary(r: Row): TicketSummary {
     conversationTitle,
     conversationType: isGroup ? 'group' : 'individual',
     title: r.title as string,
-    status: r.status as MessageStatus,
+    status: r.status as TicketStatus,
     priority: r.priority as TicketPriority,
     assignee: person(r.assigneeId, r.assigneeName),
     createdBy: person(r.creatorId, r.creatorName),
@@ -319,11 +350,12 @@ function toSummary(r: Row): TicketSummary {
   }
 }
 
+/** Tiket dari percakapan di Sampah ikut tersembunyi. */
 function baseQuery(db: Db) {
   return db
     .select(summaryColumns)
     .from(tickets)
-    .innerJoin(conversations, eq(conversations.id, tickets.conversationId))
+    .innerJoin(conversations, and(eq(conversations.id, tickets.conversationId), isNull(conversations.deletedAt)))
     .leftJoin(contacts, eq(contacts.id, conversations.contactId))
     .leftJoin(assignee, eq(assignee.id, tickets.assigneeUserId))
     .leftJoin(creator, eq(creator.id, tickets.createdByUserId))
@@ -338,7 +370,7 @@ const PRIORITY_RANK = sql`FIELD(${tickets.priority}, ${sql.join(
 export async function listTickets(
   db: Db,
   opts: {
-    status?: 'active' | MessageStatus | 'all'
+    status?: 'active' | TicketStatus | 'all'
     priority?: TicketPriority
     assigneeUserId?: number | 'none'
     conversationId?: number
@@ -349,7 +381,7 @@ export async function listTickets(
 ): Promise<TicketListResponse> {
   const where: SQL[] = []
   const status = opts.status ?? 'active'
-  if (status === 'active') where.push(sql`${tickets.status} <> 'resolved'`)
+  if (status === 'active') where.push(ACTIVE_SQL)
   else if (status !== 'all') where.push(eq(tickets.status, status))
   if (opts.priority) where.push(eq(tickets.priority, opts.priority))
   if (opts.assigneeUserId === 'none') where.push(sql`${tickets.assigneeUserId} IS NULL`)
@@ -377,7 +409,7 @@ export async function listTickets(
 export async function listConversationTickets(db: Db, conversationId: number): Promise<TicketSummary[]> {
   const rows = await baseQuery(db)
     .where(eq(tickets.conversationId, conversationId))
-    .orderBy(sql`${tickets.status} = 'resolved'`, desc(PRIORITY_RANK), desc(tickets.id))
+    .orderBy(sql`NOT (${ACTIVE_SQL})`, desc(PRIORITY_RANK), desc(tickets.id))
   return rows.map(toSummary)
 }
 
@@ -399,7 +431,7 @@ export async function getTicket(db: Db, ticketId: number): Promise<TicketDetail 
     })
     .from(ticketMessages)
     .innerJoin(messages, eq(messages.id, ticketMessages.messageId))
-    .where(eq(ticketMessages.ticketId, ticketId))
+    .where(and(eq(ticketMessages.ticketId, ticketId), notDeleted(messages)))
     .orderBy(messages.waTimestamp, messages.id)
   const eventRows = await db
     .select({ e: ticketEvents, userName: users.name })

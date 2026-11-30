@@ -7,7 +7,7 @@
  */
 import { and, eq, isNull } from 'drizzle-orm'
 import type { Db } from '../db/client'
-import { contacts } from '../db/schema'
+import { contacts, conversations } from '../db/schema'
 import { findOrCreateConversation, phoneFromWaId, upsertContact } from './ingest'
 import type { OpenwaClient } from './openwa'
 
@@ -35,7 +35,7 @@ export class NewChatError extends Error {
 export async function startConversation(
   deps: { db: Db; openwa: OpenwaClient },
   input: { phone: string; name?: string | null },
-): Promise<{ id: number; created: boolean }> {
+): Promise<{ id: number; created: boolean; restored: boolean }> {
   const phone = normalizePhone(input.phone)
   if (!phone) throw new NewChatError(400, 'Nomor tidak valid. Contoh: 0812xxxx atau +62812xxxx')
 
@@ -59,6 +59,10 @@ export async function startConversation(
       contactId,
       lastMessageAt: new Date(),
     })
-    return { id: conv.id, created: conv.created }
+    // Staff sengaja membuka chat ke nomor ini lagi: percakapan di Sampah dipulihkan.
+    if (conv.deletedAt) {
+      await tx.update(conversations).set({ deletedAt: null, deletedByUserId: null }).where(eq(conversations.id, conv.id))
+    }
+    return { id: conv.id, created: conv.created, restored: !!conv.deletedAt }
   })
 }

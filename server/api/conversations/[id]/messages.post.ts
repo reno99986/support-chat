@@ -1,5 +1,6 @@
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { z } from 'zod'
+import { notDeleted } from '../../../db/soft-delete'
 import { conversations } from '../../../db/schema'
 import { bus } from '../../../services/bus'
 import { listMessages } from '../../../services/conversations'
@@ -20,7 +21,7 @@ export default defineEventHandler(async (event) => {
   const [conv] = await db
     .select({ id: conversations.id, chatId: conversations.chatId })
     .from(conversations)
-    .where(eq(conversations.id, id))
+    .where(and(eq(conversations.id, id), notDeleted(conversations)))
     .limit(1)
   if (!conv) throw createError({ statusCode: 404, message: 'Percakapan tidak ditemukan' })
 

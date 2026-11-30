@@ -50,7 +50,7 @@ describe.skipIf(!hasTestDb)('startConversation', () => {
   it('membuka percakapan lama dan tidak menimpa nama tampilan', async () => {
     const first = await startConversation({ db, openwa }, { phone: '081234567890', name: 'Budi' })
     const again = await startConversation({ db, openwa }, { phone: '+6281234567890', name: 'Lain' })
-    expect(again).toEqual({ id: first.id, created: false })
+    expect(again).toEqual({ id: first.id, created: false, restored: false })
     const [contact] = await db.select().from(contacts)
     expect(contact!.displayName).toBe('Budi')
   })

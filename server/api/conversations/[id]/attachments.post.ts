@@ -1,6 +1,7 @@
 import { unlink } from 'node:fs/promises'
 import { basename } from 'node:path'
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
+import { notDeleted } from '../../../db/soft-delete'
 import { attachments, conversations } from '../../../db/schema'
 import { mediaKindFor, resolveStoredPath, saveFile } from '../../../lib/storage'
 import { bus } from '../../../services/bus'
@@ -33,7 +34,7 @@ export default defineEventHandler(async (event) => {
   const [conv] = await db
     .select({ id: conversations.id, chatId: conversations.chatId })
     .from(conversations)
-    .where(eq(conversations.id, id))
+    .where(and(eq(conversations.id, id), notDeleted(conversations)))
     .limit(1)
   if (!conv) throw createError({ statusCode: 404, message: 'Percakapan tidak ditemukan' })
 

@@ -9,7 +9,8 @@ import type {
 } from '../../shared/types/api'
 import type { Db } from '../db/client'
 import { alias } from 'drizzle-orm/mysql-core'
-import { attachments, contacts, conversations, messages, ticketMessages, tickets, users } from '../db/schema'
+import { ACTIVE_TICKET_STATUSES, attachments, contacts, conversations, messages, ticketMessages, tickets, users } from '../db/schema'
+import { notDeleted } from '../db/soft-delete'
 import { ticketNumber } from './ticket-number'
 
 const resolver = alias(users, 'resolver')
@@ -31,7 +32,10 @@ const summaryColumns = {
   openCount: conversations.openCount,
   progressCount: conversations.progressCount,
   testingCount: conversations.testingCount,
-  ticketCount: sql<number>`(SELECT COUNT(*) FROM ${tickets} WHERE ${tickets.conversationId} = ${conversations.id} AND ${tickets.status} <> 'resolved')`,
+  ticketCount: sql<number>`(SELECT COUNT(*) FROM ${tickets} WHERE ${tickets.conversationId} = ${conversations.id} AND ${tickets.status} IN (${sql.join(
+    ACTIVE_TICKET_STATUSES.map((s) => sql`${s}`),
+    sql`, `,
+  )}))`,
   lastResolvedAt: conversations.lastResolvedAt,
   lastResolvedById: resolver.id,
   lastResolvedByName: resolver.name,
@@ -103,7 +107,7 @@ export async function listConversations(
   db: Db,
   params: { filter?: ConversationFilter; q?: string; cursor?: string },
 ): Promise<ConversationListResponse> {
-  const where: SQL[] = []
+  const where: SQL[] = [notDeleted(conversations)]
   switch (params.filter) {
     case 'waiting':
       where.push(eq(conversations.status, 'open'), eq(conversations.lastMessageDirection, 'in'))
@@ -132,7 +136,7 @@ export async function listConversations(
     const ft = toFulltextQuery(q)
     if (ft) {
       ors.push(
-        sql`EXISTS (SELECT 1 FROM ${messages} WHERE ${messages.conversationId} = ${conversations.id} AND MATCH(${messages.body}) AGAINST (${ft} IN BOOLEAN MODE))`,
+        sql`EXISTS (SELECT 1 FROM ${messages} WHERE ${messages.conversationId} = ${conversations.id} AND ${messages.deletedAt} IS NULL AND MATCH(${messages.body}) AGAINST (${ft} IN BOOLEAN MODE))`,
       )
     }
     where.push(or(...ors)!)
@@ -153,7 +157,7 @@ export async function listConversations(
     .from(conversations)
     .leftJoin(contacts, eq(contacts.id, conversations.contactId))
     .leftJoin(resolver, eq(resolver.id, conversations.lastResolvedByUserId))
-    .where(where.length ? and(...where) : undefined)
+    .where(and(...where))
     .orderBy(desc(conversations.lastMessageAt), desc(conversations.id))
     .limit(PAGE_SIZE + 1)
 
@@ -166,17 +170,22 @@ export async function listConversations(
   }
 }
 
+/** Percakapan di Sampah dianggap tidak ada (null). */
 export async function getConversation(db: Db, id: number): Promise<ConversationDetail | null> {
   const [row] = await db
-    .select(summaryColumns)
+    .select({
+      ...summaryColumns,
+      trashedMessageCount: sql<number>`(SELECT COUNT(*) FROM ${messages} WHERE ${messages.conversationId} = ${conversations.id} AND ${messages.deletedAt} IS NOT NULL)`,
+    })
     .from(conversations)
     .leftJoin(contacts, eq(contacts.id, conversations.contactId))
     .leftJoin(resolver, eq(resolver.id, conversations.lastResolvedByUserId))
-    .where(eq(conversations.id, id))
+    .where(and(eq(conversations.id, id), notDeleted(conversations)))
     .limit(1)
   if (!row) return null
   return {
     ...toSummary(row),
+    trashedMessageCount: Number(row.trashedMessageCount ?? 0),
     contact: row.contactId
       ? {
           id: row.contactId,
@@ -194,7 +203,7 @@ export async function listMessages(
   conversationId: number,
   params: { before?: number; ids?: number[] } = {},
 ): Promise<MessageListResponse> {
-  const where: SQL[] = [eq(messages.conversationId, conversationId)]
+  const where: SQL[] = [eq(messages.conversationId, conversationId), notDeleted(messages)]
   if (params.ids) {
     if (!params.ids.length) return { items: [], hasMore: false }
     where.push(inArray(messages.id, params.ids))
@@ -306,6 +315,9 @@ export async function listMessages(
 }
 
 export async function markConversationRead(db: Db, id: number): Promise<boolean> {
-  const [res] = await db.update(conversations).set({ unreadCount: 0 }).where(eq(conversations.id, id))
+  const [res] = await db
+    .update(conversations)
+    .set({ unreadCount: 0 })
+    .where(and(eq(conversations.id, id), notDeleted(conversations)))
   return res.affectedRows > 0
 }

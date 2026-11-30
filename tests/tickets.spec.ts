@@ -4,7 +4,7 @@ import type { Db } from '../server/db/client'
 import { conversations, messages, tickets, users } from '../server/db/schema'
 import { listMessages } from '../server/services/conversations'
 import { ingestEvent, type WebhookEnvelope } from '../server/services/ingest'
-import { resolveAll, resolveMessage, setMessagesStatus } from '../server/services/resolve'
+import { resolveAll, resolveMessage, setMessagesStatus, unresolveMessage } from '../server/services/resolve'
 import { parseTicketNumber, ticketNumber } from '../server/services/ticket-number'
 import {
   addTicketMessages,
@@ -79,7 +79,8 @@ describe.skipIf(!hasTestDb)('tiket', () => {
     })
     expect(detail.messages.map((m) => m.status)).toEqual(['in_progress', 'in_progress', 'in_progress'])
     expect(detail.events.map((e) => e.type)).toEqual(['created'])
-    expect(await conv()).toMatchObject({ openCount: 4, progressCount: 3 })
+    // 1 pesan lepas (A4) + 1 tiket aktif.
+    expect(await conv()).toMatchObject({ openCount: 2, progressCount: 1 })
 
     const page = await listMessages(db, c.id, {})
     const a1 = page.items.find((m) => m.waMessageId === 'A1')!
@@ -106,10 +107,10 @@ describe.skipIf(!hasTestDb)('tiket', () => {
     const { ticketId } = await createTicket(db, { conversationId: c.id, messageIds: await ids('A1', 'A2'), title: 'X', user: budi })
     await updateTicket(db, { ticketId, user: sari, patch: { status: 'testing' } })
     expect((await msg('A1')).workStatus).toBe('testing')
-    expect(await conv()).toMatchObject({ testingCount: 2, progressCount: 0 })
+    expect(await conv()).toMatchObject({ openCount: 3, testingCount: 1, progressCount: 0 })
 
     await updateTicket(db, { ticketId, user: sari, patch: { status: 'resolved', priority: 'high' } })
-    expect(await msg('A2')).toMatchObject({ resolvedByUserId: sari.id, resolution: 'staff', workStatus: null })
+    expect(await msg('A2')).toMatchObject({ resolvedByUserId: sari.id, resolution: 'ticket', workStatus: null })
     expect(await conv()).toMatchObject({ openCount: 2, testingCount: 0 })
     const d = (await getTicket(db, ticketId))!
     expect(d).toMatchObject({ status: 'resolved', priority: 'high', resolvedBy: { id: sari.id } })
@@ -119,22 +120,65 @@ describe.skipIf(!hasTestDb)('tiket', () => {
     await expect(updateTicket(db, { ticketId, user: budi, patch: { status: 'open' } })).rejects.toMatchObject({ statusCode: 403 })
     await updateTicket(db, { ticketId, user: admin, patch: { status: 'open' } })
     expect((await msg('A1')).resolvedAt).toBeNull()
-    expect(await conv()).toMatchObject({ openCount: 4 })
+    expect(await conv()).toMatchObject({ openCount: 3 })
   })
 
-  it('auto-selesai: tiket ikut Selesai kalau semua pesannya diselesaikan lewat jalur pesan', async () => {
+  it('status pesan di tiket aktif dikunci: 409 untuk satu pesan, dilewati di bulk', async () => {
     const c = await conv()
     const { ticketId } = await createTicket(db, { conversationId: c.id, messageIds: await ids('A1', 'A2'), title: 'X', user: budi })
-    await resolveMessage(db, { messageId: (await msg('A1')).id, userId: sari.id, scope: 'single' })
-    expect((await getTicket(db, ticketId))!.status).toBe('in_progress')
-    await setMessagesStatus(db, { conversationId: c.id, messageIds: await ids('A2'), status: 'resolved', user: sari })
+    const n = ticketNumber(ticketId)
+    await expect(resolveMessage(db, { messageId: (await msg('A1')).id, userId: sari.id, scope: 'single' })).rejects.toMatchObject({
+      statusCode: 409,
+      message: `Ubah status lewat tiket #${n}`,
+    })
+    await expect(unresolveMessage(db, { messageId: (await msg('A1')).id, user: admin })).rejects.toMatchObject({ statusCode: 409 })
+    await expect(
+      setMessagesStatus(db, { conversationId: c.id, messageIds: await ids('A2'), status: 'testing', user: sari }),
+    ).rejects.toMatchObject({ statusCode: 409 })
+    const bulk = await setMessagesStatus(db, { conversationId: c.id, messageIds: await ids('A2', 'A3'), status: 'resolved', user: sari })
+    expect(bulk).toMatchObject({ skipped: 1, messageIds: await ids('A3') })
+    expect((await msg('A2')).resolvedAt).toBeNull()
+    // until_here melewati pesan yang terkunci.
+    await resolveMessage(db, { messageId: (await msg('A4')).id, userId: sari.id, scope: 'until_here' })
+    expect((await msg('A1')).resolvedAt).toBeNull()
+    expect(await conv()).toMatchObject({ openCount: 1, progressCount: 1 })
+  })
+
+  it('4 pesan dalam 1 tiket: aktif = 1, selesai = 0 (semua resolved), batal = kembali 4', async () => {
+    const c = await conv()
+    const all = await ids('A1', 'A2', 'A3', 'A4')
+    const { ticketId } = await createTicket(db, { conversationId: c.id, messageIds: all, title: 'X', user: budi })
+    expect(await conv()).toMatchObject({ openCount: 1, status: 'open' })
+
+    await updateTicket(db, { ticketId, user: budi, patch: { status: 'cancelled' } })
+    expect(await conv()).toMatchObject({ openCount: 4, progressCount: 4 }) // status terakhir: sedang dikerjakan
+    // Pesan tiket batal bebas diubah lagi, dan bisa dipindah ke tiket baru.
+    await setMessagesStatus(db, { conversationId: c.id, messageIds: await ids('A4'), status: 'open', user: sari })
+    const moved = await createTicket(db, { conversationId: c.id, messageIds: all, title: 'Y', status: 'testing', user: sari })
+    expect((await getTicket(db, ticketId))!.messageCount).toBe(0)
+    expect(await conv()).toMatchObject({ openCount: 1, testingCount: 1 })
+
+    await updateTicket(db, { ticketId: moved.ticketId, user: sari, patch: { status: 'resolved' } })
+    expect(await conv()).toMatchObject({ openCount: 0, status: 'resolved' })
+    for (const w of ['A1', 'A2', 'A3', 'A4']) expect(await msg(w)).toMatchObject({ resolution: 'ticket', resolvedByUserId: sari.id })
+
+    // Hapus tiket selesai: pesan tetap selesai.
+    await deleteTicket(db, moved.ticketId)
+    expect(await conv()).toMatchObject({ openCount: 0 })
+  })
+
+  it('Selesaikan semua: pesan lepas + tiket aktif', async () => {
+    const c = await conv()
+    const { ticketId } = await createTicket(db, { conversationId: c.id, messageIds: await ids('A1', 'A2'), title: 'X', user: budi })
+    const res = await resolveAll(db, { conversationId: c.id, userId: sari.id })
+    expect(res.ticketIds).toEqual([ticketId])
+    expect(res.messageIds).toHaveLength(4)
     const d = (await getTicket(db, ticketId))!
     expect(d).toMatchObject({ status: 'resolved', resolvedBy: { id: sari.id } })
-    expect(d.events[0]).toMatchObject({ type: 'status', data: { to: 'resolved', auto: true } })
-
-    // resolveAll tidak menggandakan event untuk tiket yang sudah selesai.
-    await resolveAll(db, { conversationId: c.id, userId: budi.id })
-    expect((await getTicket(db, ticketId))!.events.filter((e) => e.type === 'status')).toHaveLength(1)
+    expect(d.events[0]).toMatchObject({ type: 'status', data: { to: 'resolved', bulk: true } })
+    expect(await msg('A1')).toMatchObject({ resolution: 'ticket' })
+    expect(await msg('A3')).toMatchObject({ resolution: 'staff' })
+    expect(await conv()).toMatchObject({ openCount: 0, status: 'resolved' })
   })
 
   it('tambah / keluarkan pesan; tiket minimal 1 pesan; hapus tiket tidak menghapus pesan', async () => {
@@ -158,9 +202,12 @@ describe.skipIf(!hasTestDb)('tiket', () => {
       statusCode: 400,
     })
 
+    // Pesan di tiket aktif tidak dihitung sendiri: 1 lepas (A2) + 1 tiket.
+    expect(await conv()).toMatchObject({ openCount: 3, testingCount: 2 }) // A2, A4 lepas (A4 status terakhir: dites) + tiket
     await deleteTicket(db, ticketId)
     expect(await getTicket(db, ticketId)).toBeNull()
     expect(await db.select().from(messages)).toHaveLength(4)
+    expect(await conv()).toMatchObject({ openCount: 4 })
   })
 
   it('daftar: aktif/tiket saya/pencarian nomor & judul', async () => {

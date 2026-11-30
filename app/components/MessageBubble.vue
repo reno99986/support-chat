@@ -18,6 +18,8 @@ const emit = defineEmits<{
   createTicket: [message: ChatMessage]
   removeFromTicket: [message: ChatMessage]
   toggleSelect: [message: ChatMessage]
+  /** Buang pesan ke Sampah. */
+  trash: [message: ChatMessage]
 }>()
 const m = computed(() => props.message)
 const out = computed(() => m.value.direction === 'out')
@@ -30,6 +32,8 @@ const status = computed<MessageStatus | null>(() =>
 )
 const unresolved = computed(() => status.value !== null && status.value !== 'resolved')
 const meta = computed(() => (status.value ? MESSAGE_STATUS[status.value] : null))
+/** Pesan di tiket aktif: status dikunci mengikuti tiket (diubah lewat tiket). */
+const locked = computed(() => isActiveTicket(m.value.ticket?.status))
 
 /** Pesan yang diselesaikan staff lain hanya bisa dibuka lagi oleh penyelesainya atau admin. */
 const canReopen = computed(
@@ -58,6 +62,7 @@ const statusLabel = computed(() => {
     if (!props.showResolution) return null
     if (r.resolution === 'auto_import') return 'Riwayat'
     if (r.resolution === 'staff' && r.resolvedBy) return `Diselesaikan oleh ${r.resolvedBy.name} · ${formatTime(r.resolvedAt!)}`
+    if (r.resolution === 'ticket') return `Selesai lewat tiket${r.resolvedBy ? ` oleh ${r.resolvedBy.name}` : ''} · ${formatTime(r.resolvedAt!)}`
     return 'Selesai'
   }
   if (status.value === 'in_progress' || status.value === 'testing') {
@@ -75,9 +80,10 @@ const statusTitle = computed(() => {
 const toast = useToast()
 const menuItems = computed(() => {
   const groups: Record<string, unknown>[][] = []
-  if (status.value) groups.push(...statusMenu.value)
+  if (status.value && !locked.value) groups.push(...statusMenu.value)
   if (m.value.ticket) {
     groups.push([
+      ...(locked.value ? [{ label: `Status mengikuti tiket: ${TICKET_STATUS[m.value.ticket.status].label}`, type: 'label' as const }] : []),
       { label: `Lihat tiket #${m.value.ticket.number}`, icon: 'i-lucide-ticket', onSelect: () => emit('openTicket', m.value.ticket!.id) },
       { label: 'Keluarkan dari tiket', icon: 'i-lucide-ticket-minus', onSelect: () => emit('removeFromTicket', m.value) },
     ])
@@ -92,6 +98,7 @@ const menuItems = computed(() => {
   if (!m.value.isRevoked)
     misc.push({ label: 'Pilih beberapa pesan', icon: 'i-lucide-list-checks', onSelect: () => emit('startSelect', m.value) })
   if (misc.length) groups.push(misc)
+  groups.push([{ label: 'Hapus pesan', icon: 'i-lucide-trash-2', color: 'error', onSelect: () => emit('trash', m.value) }])
   return groups
 })
 
@@ -278,7 +285,7 @@ function previewFor(type: string) {
     </div>
     </UContextMenu>
     <div
-      v-if="statusLabel || m.ticket"
+      v-if="(statusLabel && !locked) || m.ticket"
       class="flex flex-wrap items-center gap-x-2 gap-y-0.5"
       :class="[reactionList.length ? 'mt-3.5' : 'mt-0.5', out ? 'justify-end' : '']"
     >
@@ -292,11 +299,15 @@ function previewFor(type: string) {
       >
         <TicketBadge :number="m.ticket.number" :status="m.ticket.status" size="xs" />
       </button>
-      <UDropdownMenu v-if="statusLabel" :items="statusMenu" :disabled="selecting">
+      <span v-if="locked" class="flex items-center gap-1 text-[11px]" :class="TICKET_STATUS[m.ticket!.status].text" title="Status pesan ini mengikuti tiket">
+        <UIcon :name="TICKET_STATUS[m.ticket!.status].icon" class="size-3" />
+        {{ TICKET_STATUS[m.ticket!.status].label }}
+      </span>
+      <UDropdownMenu v-else-if="statusLabel" :items="statusMenu" :disabled="selecting">
         <button
           type="button"
           class="flex items-center gap-1 text-[11px] hover:underline"
-          :class="m.resolution === 'staff' || status !== 'resolved' ? meta?.text : 'text-muted'"
+          :class="m.resolution === 'staff' || m.resolution === 'ticket' || status !== 'resolved' ? meta?.text : 'text-muted'"
           :title="statusTitle"
         >
           <UIcon :name="m.resolution === 'auto_import' ? 'i-lucide-history' : meta!.icon" class="size-3" />
@@ -315,7 +326,7 @@ function previewFor(type: string) {
       aria-label="Balas pesan ini"
       @click="emit('reply', m)"
     />
-    <UDropdownMenu v-if="!selecting && unresolved" :items="statusMenu">
+    <UDropdownMenu v-if="!selecting && unresolved && !locked" :items="statusMenu">
       <UButton
         class="opacity-0 group-hover:opacity-100 focus:opacity-100 data-[state=open]:opacity-100 [@media(hover:none)]:opacity-100"
         :icon="meta!.icon"

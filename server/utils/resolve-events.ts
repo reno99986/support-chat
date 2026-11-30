@@ -9,7 +9,7 @@ export function publishResolve(res: ResolveResult, resolvedBy: { id: number; nam
   }
   bus.publish({ type: 'conversation.updated', conversationId: res.conversationId })
   // Menyelesaikan pesan bisa membuat tiketnya ikut Selesai.
-  if (res.messageIds.length) bus.publish({ type: 'tickets.changed', conversationId: res.conversationId })
+  if (res.messageIds.length || res.ticketIds?.length) bus.publish({ type: 'tickets.changed', conversationId: res.conversationId })
 }
 
 export function toResolveHttpError(err: unknown): never {

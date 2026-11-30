@@ -1,4 +1,5 @@
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
+import { notDeleted } from '../../../db/soft-delete'
 import { z } from 'zod'
 import { conversations, notes } from '../../../db/schema'
 import { bus } from '../../../services/bus'
@@ -13,7 +14,7 @@ export default defineEventHandler(async (event) => {
   const { body } = await readBodyAs(event, bodySchema)
   const db = useDb()
 
-  const [conv] = await db.select({ id: conversations.id }).from(conversations).where(eq(conversations.id, id)).limit(1)
+  const [conv] = await db.select({ id: conversations.id }).from(conversations).where(and(eq(conversations.id, id), notDeleted(conversations))).limit(1)
   if (!conv) throw createError({ statusCode: 404, message: 'Percakapan tidak ditemukan' })
 
   const [res] = await db.insert(notes).values({ conversationId: id, userId: user.id, body }).$returningId()

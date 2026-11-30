@@ -1,4 +1,5 @@
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
+import { notDeleted } from '../../../db/soft-delete'
 import { z } from 'zod'
 import { conversations } from '../../../db/schema'
 import { bus } from '../../../services/bus'
@@ -18,7 +19,7 @@ export default defineEventHandler(async (event) => {
   const patch: Partial<typeof conversations.$inferInsert> = {}
   if (body.title !== undefined) patch.title = body.title || null
 
-  const [res] = await db.update(conversations).set(patch).where(eq(conversations.id, id))
+  const [res] = await db.update(conversations).set(patch).where(and(eq(conversations.id, id), notDeleted(conversations)))
   if (!res.affectedRows) throw createError({ statusCode: 404, message: 'Percakapan tidak ditemukan' })
 
   bus.publish({ type: 'conversation.updated', conversationId: id })

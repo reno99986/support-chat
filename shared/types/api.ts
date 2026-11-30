@@ -16,7 +16,7 @@ export interface ConversationSummary {
   /** Bagian dari openCount yang sedang dikerjakan / sedang dites. */
   progressCount: number
   testingCount: number
-  /** Tiket aktif (belum selesai) di percakapan ini. */
+  /** Tiket aktif di percakapan ini (bagian dari openCount: 1 tiket aktif = 1 belum selesai). */
   ticketCount: number
   lastResolvedAt: string | null
   lastResolvedBy: { id: number; name: string } | null
@@ -37,6 +37,8 @@ export interface ContactInfo {
 
 export interface ConversationDetail extends ConversationSummary {
   contact: ContactInfo | null
+  /** Pesan percakapan ini yang ada di Sampah. */
+  trashedMessageCount: number
 }
 
 export interface AttachmentInfo {
@@ -74,18 +76,20 @@ export interface ChatMessage {
   attachments: AttachmentInfo[]
   resolvedAt: string | null
   resolvedBy: { id: number; name: string } | null
-  resolution: 'staff' | 'auto_import' | 'legacy' | null
+  resolution: 'staff' | 'auto_import' | 'legacy' | 'ticket' | null
   imported: boolean
   /** Tahap kerja pesan masuk yang belum selesai. */
   workStatus: 'in_progress' | 'testing' | null
   workStatusAt: string | null
   workStatusBy: { id: number; name: string } | null
   /** Tiket yang memuat pesan ini. */
-  ticket: { id: number; number: string; status: MessageStatus } | null
+  ticket: { id: number; number: string; status: TicketStatus } | null
 }
 
 /** Status pesan di dropdown. */
 export type MessageStatus = 'open' | 'in_progress' | 'testing' | 'resolved'
+/** Status tiket: status pesan + dibatalkan. Aktif = open / in_progress / testing. */
+export type TicketStatus = MessageStatus | 'cancelled'
 
 export interface ResolveResponse {
   messageIds: number[]
@@ -194,7 +198,7 @@ export interface TicketSummary {
   conversationTitle: string
   conversationType: 'individual' | 'group'
   title: string
-  status: MessageStatus
+  status: TicketStatus
   priority: TicketPriority
   assignee: { id: number; name: string } | null
   createdBy: { id: number; name: string } | null
@@ -238,5 +242,46 @@ export interface TicketMutationResponse {
   ticket: TicketDetail
   messageIds: number[]
   skipped: number
+  conversation: ConversationDetail | null
+}
+
+// --- Sampah (milestone 12 §A) ---------------------------------------------------------------------
+
+export interface TrashConversationItem {
+  id: number
+  title: string
+  type: 'individual' | 'group'
+  messageCount: number
+  lastMessagePreview: string | null
+  deletedAt: string
+  deletedBy: { id: number; name: string } | null
+}
+
+export interface TrashMessageItem {
+  id: number
+  conversationId: number
+  conversationTitle: string
+  direction: 'in' | 'out'
+  senderName: string | null
+  type: string
+  body: string | null
+  at: string
+  ticket: { id: number; number: string } | null
+  deletedAt: string
+  deletedBy: { id: number; name: string } | null
+}
+
+export type TrashListResponse =
+  | { type: 'conversation'; items: TrashConversationItem[]; nextCursor: string | null; counts: TrashCounts }
+  | { type: 'message'; items: TrashMessageItem[]; nextCursor: string | null; counts: TrashCounts }
+
+export interface TrashCounts {
+  conversations: number
+  messages: number
+}
+
+export interface TrashMutationResponse {
+  conversationId: number
+  messageIds: number[]
   conversation: ConversationDetail | null
 }

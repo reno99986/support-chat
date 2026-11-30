@@ -15,6 +15,7 @@ export default defineEventHandler(async (event) => {
   try {
     const res = await startConversation({ db: useDb(), openwa: useOpenwa() }, input)
     if (res.created) bus.publish({ type: 'conversation.updated', conversationId: res.id })
+    if (res.restored) bus.publish({ type: 'conversation.restored', conversationId: res.id })
     return res
   } catch (err) {
     if (err instanceof NewChatError) throw createError({ statusCode: err.statusCode, message: err.message })

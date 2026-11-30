@@ -6,7 +6,12 @@ export type BusEvent =
   | { type: 'message.created'; conversationId: number; messageId: number; direction?: 'in' | 'out' }
   | { type: 'message.updated'; conversationId: number; messageId: number; direction?: 'in' | 'out' }
   | { type: 'conversation.updated'; conversationId: number }
-  | { type: 'conversation.deleted'; conversationId: number }
+  /** Percakapan masuk Sampah (atau dihapus permanen). */
+  | { type: 'conversation.deleted'; conversationId: number; permanent?: boolean }
+  /** Dipulihkan dari Sampah; auto = karena ada pesan baru. */
+  | { type: 'conversation.restored'; conversationId: number; auto?: boolean }
+  | { type: 'message.trashed'; conversationId: number; messageIds: number[] }
+  | { type: 'message.restored'; conversationId: number; messageIds: number[] }
   /** Tiket di percakapan ini berubah (dibuat, diubah, dihapus, atau auto-selesai). */
   | { type: 'tickets.changed'; conversationId: number; ticketId?: number }
   | { type: 'wa.status'; status: string; reason?: string }

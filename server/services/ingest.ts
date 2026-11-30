@@ -132,23 +132,21 @@ export async function findOrCreateConversation(
   tx: DbOrTx,
   chatId: string,
   values: Omit<typeof conversations.$inferInsert, 'chatId'>,
-): Promise<{ id: number; created: boolean; title: string | null }> {
-  const [existing] = await tx
-    .select({ id: conversations.id, title: conversations.title })
-    .from(conversations)
-    .where(eq(conversations.chatId, chatId))
-    .limit(1)
+): Promise<{ id: number; created: boolean; title: string | null; deletedAt: Date | null }> {
+  // Percakapan di Sampah tetap "memegang" chat_id-nya; pemanggil yang memutuskan memulihkan.
+  const cols = { id: conversations.id, title: conversations.title, deletedAt: conversations.deletedAt }
+  const [existing] = await tx.select(cols).from(conversations).where(eq(conversations.chatId, chatId)).limit(1)
   if (existing) return { ...existing, created: false }
   try {
     const [res] = await tx
       .insert(conversations)
       .values({ chatId, ...values })
       .$returningId()
-    return { id: res!.id, created: true, title: values.title ?? null }
+    return { id: res!.id, created: true, title: values.title ?? null, deletedAt: null }
   } catch (err) {
     if (!isDupError(err)) throw err
     const [row] = await tx
-      .select({ id: conversations.id, title: conversations.title })
+      .select(cols)
       .from(conversations)
       .where(eq(conversations.chatId, chatId))
       .limit(1)
@@ -156,7 +154,10 @@ export async function findOrCreateConversation(
   }
 }
 
-/** Insert pesan berdasarkan `wa_message_id`; kalau sudah ada, kembalikan baris lama apa adanya. */
+/**
+ * Insert pesan berdasarkan `wa_message_id`; kalau sudah ada (termasuk yang di Sampah), kembalikan baris
+ * lama apa adanya — pesan di Sampah tidak dipulihkan dan tidak diduplikasi.
+ */
 async function insertMessageOnce(
   tx: DbOrTx,
   values: typeof messages.$inferInsert & { waMessageId: string },
@@ -195,14 +196,11 @@ async function bumpConversation(
       lastMessagePreview: sql`IF(${newer}, ${msg.preview}, ${conversations.lastMessagePreview})`,
       lastMessageDirection: sql`IF(${newer}, ${msg.direction}, ${conversations.lastMessageDirection})`,
       ...(msg.direction === 'in'
-        ? {
-            unreadCount: sql`${conversations.unreadCount} + 1`,
-            openCount: sql`${conversations.openCount} + 1`,
-            status: 'open' as const,
-          }
+        ? { unreadCount: sql`${conversations.unreadCount} + 1` }
         : { unreadCount: sql`IF(${newer}, 0, ${conversations.unreadCount})` }),
     })
     .where(eq(conversations.id, conversationId))
+  if (msg.direction === 'in') await recountOpen(tx, conversationId)
 }
 
 // --- event handlers --------------------------------------------------------------------------------
@@ -264,6 +262,12 @@ async function handleMessage(db: Db, data: WaMessage, opts: IngestOptions): Prom
       waTimestamp: at,
     })
 
+    if (msg.created && conv.deletedAt) {
+      // Pesan baru (masuk atau dari HP) ke percakapan di Sampah: percakapan dipulihkan otomatis.
+      // Pesan yang dibuang per-pesan tetap di Sampah.
+      await tx.update(conversations).set({ deletedAt: null, deletedByUserId: null }).where(eq(conversations.id, conv.id))
+      events.push({ type: 'conversation.restored', conversationId: conv.id, auto: true })
+    }
     if (msg.created) {
       if (hasMedia) {
         const [att] = await tx
@@ -297,6 +301,7 @@ async function handleMessage(db: Db, data: WaMessage, opts: IngestOptions): Prom
   })
 }
 
+/** Update pesan by wa_message_id, termasuk yang di Sampah (tanpa memulihkan). */
 async function updateByWaId(
   db: Db,
   waMessageId: string | undefined,

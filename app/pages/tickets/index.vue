@@ -9,7 +9,7 @@ const realtime = useRealtime()
 const staff = useStaffOptions()
 const { user } = useUserSession()
 
-type StatusFilter = 'active' | 'open' | 'in_progress' | 'testing' | 'resolved' | 'all'
+type StatusFilter = 'active' | 'open' | 'in_progress' | 'testing' | 'resolved' | 'cancelled' | 'all'
 const status = ref<StatusFilter>((route.query.status as StatusFilter) || 'active')
 const assignee = ref<string>((route.query.assignee as string) || 'any')
 const priority = ref<TicketPriority | 'any'>((route.query.priority as TicketPriority) || 'any')
@@ -80,6 +80,7 @@ const statusTabs: { value: StatusFilter; label: string }[] = [
   { value: 'in_progress', label: 'Dikerjakan' },
   { value: 'testing', label: 'Dites' },
   { value: 'resolved', label: 'Selesai' },
+  { value: 'cancelled', label: 'Dibatalkan' },
   { value: 'all', label: 'Semua' },
 ]
 const assigneeItems = computed(() => [
@@ -146,7 +147,7 @@ const priorityItems = [
                     <UIcon :name="t.conversationType === 'group' ? 'i-lucide-users' : 'i-lucide-user'" class="size-3.5" />
                     {{ t.conversationTitle }}
                   </span>
-                  <span>{{ MESSAGE_STATUS[t.status].label }}</span>
+                  <span>{{ TICKET_STATUS[t.status].label }}</span>
                   <span>{{ t.messageCount }} pesan</span>
                   <span>{{ t.assignee ? t.assignee.name : 'Belum ada penanggung jawab' }}</span>
                 </div>

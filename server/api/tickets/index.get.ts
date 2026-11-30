@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { listTickets } from '../../services/tickets'
 
 const querySchema = z.object({
-  status: z.enum(['active', 'all', 'open', 'in_progress', 'testing', 'resolved']).default('active'),
+  status: z.enum(['active', 'all', 'open', 'in_progress', 'testing', 'resolved', 'cancelled']).default('active'),
   priority: z.enum(['low', 'normal', 'high', 'urgent']).optional(),
   assignee: z.union([z.literal('me'), z.literal('none'), z.coerce.number().int().positive()]).optional(),
   conversationId: z.coerce.number().int().positive().optional(),

@@ -228,18 +228,51 @@ realtime.on('conversation.updated', async (d: { conversationId: number }) => {
   conversation.value = detail
   await markRead()
 })
-// --- hapus percakapan -------------------------------------------------------------------------------
-const deleteOpen = ref(false)
-let deletedHere = false
-function onDeleted() {
-  deletedHere = true
-  emit('back')
+// --- Sampah -----------------------------------------------------------------------------------------
+const trash = useTrash()
+let trashingHere = false
+async function trashThisConversation() {
+  const c = conversation.value
+  if (!c) return
+  trashingHere = true
+  const ok = await trash.trashConversation(
+    { id: c.id, title: c.title },
+    { onTrashed: () => emit('back'), onRestored: () => router.push({ path: '/', query: { c: c.id } }) },
+  )
+  if (!ok) trashingHere = false
 }
 realtime.on('conversation.deleted', (d: { conversationId: number }) => {
-  // Event SSE bisa tiba sebelum respons DELETE kita sendiri (modal masih terbuka).
-  if (d.conversationId !== props.conversationId || deletedHere || deleteOpen.value) return
-  toast.add({ title: 'Percakapan ini dihapus oleh admin', color: 'info' })
+  // Event SSE bisa tiba sebelum respons DELETE kita sendiri.
+  if (d.conversationId !== props.conversationId || trashingHere) return
+  toast.add({ title: 'Percakapan ini dipindahkan ke Sampah', color: 'info' })
   emit('back')
+})
+function dropMessages(ids: number[]) {
+  const gone = new Set(ids)
+  items.value = items.value.filter((m) => !gone.has(m.id))
+  if (replyTo.value && gone.has(replyTo.value.id)) replyTo.value = null
+}
+async function trashSelected(list: ChatMessage[]) {
+  await trash.trashMessages(
+    list.map((m) => m.id),
+    {
+      onTrashed: (res) => {
+        dropMessages(res.messageIds)
+        if (res.conversation) conversation.value = res.conversation
+        exitSelect()
+      },
+      onRestored: (res) => {
+        if (res.conversation) conversation.value = res.conversation
+        queueMessages(res.messageIds)
+      },
+    },
+  )
+}
+realtime.on('message.trashed', (d: { conversationId: number; messageIds: number[] }) => {
+  if (d.conversationId === props.conversationId) dropMessages(d.messageIds)
+})
+realtime.on('message.restored', (d: { conversationId: number; messageIds: number[] }) => {
+  if (d.conversationId === props.conversationId) queueMessages(d.messageIds)
 })
 realtime.on('reconnect', () => {
   if (!loading.value) refreshLatest()
@@ -265,7 +298,7 @@ async function applyResolve(req: Promise<ResolveResponse>, done: (n: number) => 
     if (res.skipped) {
       toast.add({
         title: `${res.skipped} pesan dilewati`,
-        description: 'Pesan itu diselesaikan staff lain. Hanya penyelesainya atau admin yang bisa mengubahnya.',
+        description: 'Pesan di tiket aktif mengikuti status tiketnya; pesan yang diselesaikan staff lain hanya bisa diubah penyelesainya atau admin.',
         color: 'warning',
       })
     }
@@ -287,11 +320,23 @@ function setStatusOne(m: ChatMessage, status: MessageStatus) {
   return postStatus([m.id], status)
 }
 
+/** Rincian "belum selesai": pesan lepas + tiket aktif. */
+const openBreakdown = computed(() => {
+  const c = conversation.value
+  if (!c) return { messages: 0, tickets: 0 }
+  return { messages: Math.max(0, c.openCount - c.ticketCount), tickets: c.ticketCount }
+})
+const openBreakdownText = computed(() => {
+  const { messages, tickets } = openBreakdown.value
+  return [messages ? `${messages} pesan` : null, tickets ? `${tickets} tiket` : null].filter(Boolean).join(' · ')
+})
+const resolveAllConfirm = ref(false)
 async function resolveAllOpen() {
+  resolveAllConfirm.value = false
   resolving.value = true
-  await applyResolve(
-    $fetch<ResolveResponse>(`${base.value}/resolve-all`, { method: 'POST' }),
-    (n) => (n ? `${n} pesan diselesaikan` : null),
+  const { tickets } = openBreakdown.value
+  await applyResolve($fetch<ResolveResponse>(`${base.value}/resolve-all`, { method: 'POST' }), (n) =>
+    n || tickets ? 'Semua diselesaikan' : null,
   )
   resolving.value = false
 }
@@ -300,10 +345,10 @@ async function resolveAllOpen() {
 const selecting = ref(false)
 const selectedIds = ref(new Set<number>())
 const selectedMessages = computed(() => items.value.filter((m) => selectedIds.value.has(m.id)))
-/** Yang benar-benar bisa diselesaikan dari pilihan: pesan masuk yang masih terbuka. */
-const selectedOpen = computed(() =>
-  selectedMessages.value.filter((m) => m.direction === 'in' && !m.isRevoked && !m.resolvedAt),
-)
+/** Pesan lepas belum selesai (pesan di tiket aktif statusnya mengikuti tiket). */
+const isLooseOpen = (m: ChatMessage) => m.direction === 'in' && !m.isRevoked && !m.resolvedAt && !isActiveTicket(m.ticket?.status)
+/** Yang benar-benar bisa diselesaikan dari pilihan. */
+const selectedOpen = computed(() => selectedMessages.value.filter(isLooseOpen))
 function startSelect(m: ChatMessage) {
   selecting.value = true
   selectedIds.value = new Set([m.id])
@@ -319,14 +364,14 @@ function exitSelect() {
   selectedIds.value = new Set()
 }
 function selectAllOpen() {
-  selectedIds.value = new Set(
-    items.value.filter((m) => m.direction === 'in' && !m.isRevoked && !m.resolvedAt).map((m) => m.id),
-  )
+  selectedIds.value = new Set(items.value.filter(isLooseOpen).map((m) => m.id))
 }
 /** Pesan terpilih yang punya status (pesan masuk, tidak dihapus). */
 const selectedStatusable = computed(() => selectedMessages.value.filter((m) => m.direction === 'in' && !m.isRevoked))
+/** Yang statusnya bisa diubah langsung (bukan di tiket aktif). */
+const selectedUnlocked = computed(() => selectedStatusable.value.filter((m) => !isActiveTicket(m.ticket?.status)))
 async function setSelectedStatus(status: MessageStatus) {
-  const ids = (status === 'resolved' ? selectedOpen.value : selectedStatusable.value).map((m) => m.id)
+  const ids = (status === 'resolved' ? selectedOpen.value : selectedUnlocked.value).map((m) => m.id)
   if (!ids.length) return
   resolving.value = true
   await applyResolve(
@@ -382,7 +427,7 @@ async function scrollToMessage(id: number, ring = 'ring-warning') {
 
 /** Lompat ke pesan belum selesai paling lama yang sudah dimuat. */
 async function jumpToOldestOpen() {
-  const first = items.value.find((m) => m.direction === 'in' && !m.isRevoked && !m.resolvedAt)
+  const first = items.value.find(isLooseOpen)
   if (!first) {
     toast.add({ title: 'Pesan belum selesai ada di riwayat lama', description: 'Gulir ke atas untuk memuatnya.', color: 'info' })
     return
@@ -440,11 +485,13 @@ function applyTicketMutation(res: TicketMutationResponse) {
 }
 async function loadActiveTickets() {
   activeTickets.value = await $fetch<TicketSummary[]>(`${base.value}/tickets`)
-    .then((list) => list.filter((t) => t.status !== 'resolved'))
+    .then((list) => list.filter((t) => isActiveTicket(t.status)))
     .catch(() => [])
 }
 async function addSelectedToTicket(ticketId: number) {
-  const ids = selectedMessages.value.filter((m) => m.direction === 'in' && !m.isRevoked && !m.ticket).map((m) => m.id)
+  const ids = selectedMessages.value
+    .filter((m) => m.direction === 'in' && !m.isRevoked && (!m.ticket || m.ticket.status === 'cancelled'))
+    .map((m) => m.id)
   if (!ids.length) {
     toast.add({ title: 'Tidak ada pesan yang bisa ditambahkan', description: 'Pesan yang sudah di tiket lain dilewati.', color: 'warning' })
     return
@@ -476,7 +523,7 @@ const addToTicketMenu = computed(() => [
   activeTickets.value.length
     ? activeTickets.value.map((t) => ({
         label: `#${t.number} · ${t.title}`,
-        icon: MESSAGE_STATUS[t.status].icon,
+        icon: TICKET_STATUS[t.status].icon,
         onSelect: () => addSelectedToTicket(t.id),
       }))
     : [{ label: 'Belum ada tiket aktif di chat ini', disabled: true }],
@@ -604,6 +651,16 @@ onBeforeUnmount(() => clearTimeout(fetchTimer))
             </UDropdownMenu>
           </UFieldGroup>
           <UButton
+            icon="i-lucide-trash-2"
+            color="error"
+            variant="ghost"
+            size="sm"
+            aria-label="Hapus pesan terpilih"
+            title="Pindahkan pesan terpilih ke Sampah"
+            :disabled="!selectedMessages.length"
+            @click="trashSelected(selectedMessages)"
+          />
+          <UButton
             icon="i-lucide-copy"
             color="neutral"
             variant="ghost"
@@ -623,14 +680,14 @@ onBeforeUnmount(() => clearTimeout(fetchTimer))
             >
               <span class="hidden sm:inline">Selesaikan</span><template v-if="selectedOpen.length">&nbsp;({{ selectedOpen.length }})</template>
             </UButton>
-            <UDropdownMenu :items="selectStatusMenu" :disabled="!selectedStatusable.length">
+            <UDropdownMenu :items="selectStatusMenu" :disabled="!selectedUnlocked.length">
               <UButton
                 color="success"
                 variant="subtle"
                 icon="i-lucide-chevron-down"
                 aria-label="Ubah status pesan terpilih"
                 title="Ubah status pesan terpilih"
-                :disabled="!selectedStatusable.length"
+                :disabled="!selectedUnlocked.length"
               />
             </UDropdownMenu>
           </UFieldGroup>
@@ -647,16 +704,18 @@ onBeforeUnmount(() => clearTimeout(fetchTimer))
             </div>
           </div>
           <template v-if="conversation.openCount > 0">
-            <UButton
-              icon="i-lucide-circle-dot"
-              color="warning"
-              variant="soft"
-              size="sm"
-              :title="`${conversation.openCount} pesan belum selesai — klik untuk melihat`"
-              @click="jumpToOldestOpen"
-            >
-              {{ conversation.openCount }}<span class="hidden sm:inline">&nbsp;belum selesai</span>
-            </UButton>
+            <UTooltip :text="openBreakdownText">
+              <UButton
+                icon="i-lucide-circle-dot"
+                color="warning"
+                variant="soft"
+                size="sm"
+                :aria-label="`${conversation.openCount} belum selesai: ${openBreakdownText}`"
+                @click="openBreakdown.messages ? jumpToOldestOpen() : toggleTicketPanel()"
+              >
+                {{ conversation.openCount }}<span class="hidden sm:inline">&nbsp;belum selesai</span>
+              </UButton>
+            </UTooltip>
             <UTooltip
               v-if="conversation.progressCount || conversation.testingCount"
               :text="`${conversation.progressCount} sedang dikerjakan · ${conversation.testingCount} sedang dites`"
@@ -676,8 +735,8 @@ onBeforeUnmount(() => clearTimeout(fetchTimer))
               variant="soft"
               size="sm"
               :loading="resolving"
-              title="Selesaikan semua pesan"
-              @click="resolveAllOpen"
+              title="Selesaikan semua pesan dan tiket aktif"
+              @click="resolveAllConfirm = true"
             >
               <span class="hidden sm:inline">Selesaikan semua</span>
             </UButton>
@@ -713,7 +772,7 @@ onBeforeUnmount(() => clearTimeout(fetchTimer))
           />
           <UDropdownMenu
             v-if="user?.role === 'admin'"
-            :items="[[{ label: 'Hapus percakapan', icon: 'i-lucide-trash-2', color: 'error', onSelect: () => (deleteOpen = true) }]]"
+            :items="[[{ label: 'Pindahkan ke Sampah', icon: 'i-lucide-trash-2', color: 'error', onSelect: trashThisConversation }]]"
           >
             <UButton icon="i-lucide-ellipsis-vertical" color="neutral" variant="ghost" size="sm" aria-label="Lainnya" title="Lainnya" />
           </UDropdownMenu>
@@ -731,6 +790,15 @@ onBeforeUnmount(() => clearTimeout(fetchTimer))
         <div v-else-if="error" class="text-center text-error text-sm py-6">{{ error }}</div>
         <template v-else>
           <div v-if="loadingOlder" class="text-center text-muted text-xs pb-3">Memuat pesan lama…</div>
+          <div v-if="conversation?.trashedMessageCount" class="flex justify-center pb-3">
+            <NuxtLink
+              :to="{ path: '/trash', query: { type: 'message', conversation: conversation.id } }"
+              class="flex items-center gap-1 text-xs text-muted hover:text-default hover:underline"
+            >
+              <UIcon name="i-lucide-trash-2" class="size-3.5" />
+              {{ conversation.trashedMessageCount }} pesan di Sampah · Lihat
+            </NuxtLink>
+          </div>
           <div v-for="g in groups" :key="g.key" class="space-y-3 mb-3">
             <div class="flex justify-center sticky top-0 z-10">
               <span class="text-xs bg-default/90 border border-default rounded-full px-3 py-0.5 text-muted">
@@ -753,6 +821,7 @@ onBeforeUnmount(() => clearTimeout(fetchTimer))
               @open-ticket="openTicket"
               @create-ticket="(m) => createTicketFrom([m])"
               @remove-from-ticket="removeFromTicket"
+              @trash="(m) => trashSelected([m])"
             />
           </div>
         </template>
@@ -792,10 +861,21 @@ onBeforeUnmount(() => clearTimeout(fetchTimer))
       :messages="ticketCreateMessages"
       @created="onTicketCreated"
     />
-    <DeleteConversationModal
-      v-model:open="deleteOpen"
-      :conversation="conversation ? { id: conversation.id, title: conversation.title } : null"
-      @deleted="onDeleted"
-    />
+    <UModal v-model:open="resolveAllConfirm" title="Selesaikan semua?" :description="conversation?.title">
+      <template #body>
+        <p class="text-sm">
+          <template v-if="openBreakdown.messages">{{ openBreakdown.messages }} pesan</template>
+          <template v-if="openBreakdown.messages && openBreakdown.tickets"> dan </template>
+          <template v-if="openBreakdown.tickets">{{ openBreakdown.tickets }} tiket</template>
+          akan ditandai Selesai.
+        </p>
+      </template>
+      <template #footer>
+        <div class="flex justify-end gap-2 w-full">
+          <UButton color="neutral" variant="ghost" @click="resolveAllConfirm = false">Batal</UButton>
+          <UButton color="primary" icon="i-lucide-check-check" :loading="resolving" @click="resolveAllOpen">Selesaikan semua</UButton>
+        </div>
+      </template>
+    </UModal>
   </div>
 </template>

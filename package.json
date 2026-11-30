@@ -15,6 +15,7 @@
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx --env-file-if-exists=.env scripts/migrate.ts",
+    "db:recompute": "tsx --env-file-if-exists=.env scripts/recompute-counts.ts",
     "seed:admin": "tsx --env-file-if-exists=.env scripts/seed-admin.ts",
     "simulate:webhook": "tsx --env-file-if-exists=.env scripts/simulate-webhook.ts"
   },

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { MessageStatus, TicketDetail, TicketEvent, TicketMutationResponse, TicketPriority } from '#shared/types/api'
+import type { MessageStatus, TicketStatus, TicketDetail, TicketEvent, TicketMutationResponse, TicketPriority } from '#shared/types/api'
 
 /** Detail tiket: edit judul/deskripsi/status/prioritas/penanggung jawab, daftar pesan, riwayat. */
 const props = defineProps<{ ticketId: number; compact?: boolean }>()
@@ -85,7 +85,7 @@ async function saveDesc() {
 }
 
 // --- pilihan ----------------------------------------------------------------------------------------
-const statusItems = MESSAGE_STATUS_ORDER.map((s) => ({ label: MESSAGE_STATUS[s].label, value: s, icon: MESSAGE_STATUS[s].icon }))
+const statusItems = TICKET_STATUS_ORDER.map((s) => ({ label: TICKET_STATUS[s].label, value: s, icon: TICKET_STATUS[s].icon }))
 const priorityItems = TICKET_PRIORITY_ORDER.map((p) => ({ label: TICKET_PRIORITY[p].label, value: p, icon: TICKET_PRIORITY[p].icon }))
 const assigneeItems = computed(() => [
   { label: 'Belum ditentukan', value: 'none' as const },
@@ -93,7 +93,7 @@ const assigneeItems = computed(() => [
 ])
 const statusModel = computed({
   get: () => ticket.value?.status ?? 'open',
-  set: (v: MessageStatus) => v !== ticket.value?.status && patch({ status: v }),
+  set: (v: TicketStatus) => v !== ticket.value?.status && patch({ status: v }),
 })
 const priorityModel = computed({
   get: () => ticket.value?.priority ?? 'normal',
@@ -148,7 +148,7 @@ async function deleteTicket() {
 }
 
 // --- riwayat ----------------------------------------------------------------------------------------
-const statusName = (s: unknown) => MESSAGE_STATUS[s as MessageStatus]?.label ?? String(s)
+const statusName = (s: unknown) => TICKET_STATUS[s as TicketStatus]?.label ?? String(s)
 const priorityName = (p: unknown) => TICKET_PRIORITY[p as TicketPriority]?.label ?? String(p)
 function describe(e: TicketEvent): string {
   const d = e.data
@@ -159,7 +159,7 @@ function describe(e: TicketEvent): string {
     case 'status':
       return d.auto
         ? `Tiket otomatis ${statusName(d.to).toLowerCase()} (semua pesan selesai)`
-        : `mengubah status: ${statusName(d.from)} → ${statusName(d.to)}`
+        : `mengubah status: ${statusName(d.from)} → ${statusName(d.to)}${d.bulk ? ' (Selesaikan semua)' : ''}`
     case 'priority':
       return `mengubah prioritas: ${priorityName(d.from)} → ${priorityName(d.to)}`
     case 'assignee':
@@ -219,6 +219,9 @@ const fmtDateTime = (iso: string) => new Date(iso).toLocaleString('id-ID', { dat
         <USelect v-model="assigneeModel" :items="assigneeItems" class="w-full" :disabled="saving" />
       </UFormField>
     </div>
+    <p v-if="ticket.status === 'cancelled'" class="text-xs text-muted -mt-3">
+      Tiket dibatalkan: pesannya kembali jadi pesan lepas dengan status terakhirnya dan bisa dipindah ke tiket lain.
+    </p>
     <p v-if="!canReopen" class="text-xs text-muted -mt-3">
       Diselesaikan oleh {{ ticket.resolvedBy?.name }}. Hanya dia atau admin yang bisa membuka tiket ini lagi.
     </p>
