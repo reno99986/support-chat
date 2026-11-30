@@ -136,6 +136,31 @@ async function onCreated(id: number) {
   emit('select', id)
 }
 
+// --- hapus percakapan (admin, lewat klik kanan / tekan lama di daftar) ------------------------------
+const deleteOpen = ref(false)
+const deleteTarget = ref<{ id: number; title: string } | null>(null)
+function listMenu(c: ConversationSummary) {
+  return [
+    [{ label: 'Buka', icon: 'i-lucide-message-square', onSelect: () => emit('select', c.id) }],
+    [
+      {
+        label: 'Hapus percakapan',
+        icon: 'i-lucide-trash-2',
+        color: 'error' as const,
+        onSelect: () => {
+          deleteTarget.value = { id: c.id, title: c.title }
+          deleteOpen.value = true
+        },
+      },
+    ],
+  ]
+}
+function removeItem(id: number) {
+  const idx = items.value.findIndex((c) => c.id === id)
+  if (idx >= 0) items.value.splice(idx, 1)
+}
+realtime.on('conversation.deleted', (d: { conversationId: number }) => removeItem(d.conversationId))
+
 function onScroll(e: Event) {
   const el = e.target as HTMLElement
   if (el.scrollTop + el.clientHeight >= el.scrollHeight - 80) loadMore()
@@ -176,9 +201,13 @@ function onScroll(e: Event) {
         {{ debouncedSearch ? 'Tidak ada hasil.' : 'Belum ada percakapan. Pesan masuk akan muncul otomatis, atau mulai lewat tombol Chat baru.' }}
       </div>
 
-      <button
+      <UContextMenu
         v-for="c in items"
         :key="c.id"
+        :items="listMenu(c)"
+        :disabled="user?.role !== 'admin'"
+      >
+      <button
         type="button"
         class="w-full text-left flex gap-3 px-3 py-2.5 border-b border-default hover:bg-elevated/60 transition-colors"
         :class="c.id === selectedId ? 'bg-elevated' : ''"
@@ -216,17 +245,27 @@ function onScroll(e: Event) {
                   <span class="max-w-20 truncate">{{ c.lastResolvedBy?.name ?? 'Selesai' }}</span>
                 </UBadge>
               </UTooltip>
-              <UTooltip v-else-if="c.openCount" :text="`${c.openCount} pesan belum selesai`">
-                <UBadge size="sm" color="warning" variant="outline">{{ c.openCount }}</UBadge>
-              </UTooltip>
+              <template v-else-if="c.openCount">
+                <UTooltip v-if="c.progressCount" :text="`${c.progressCount} sedang dikerjakan`">
+                  <UBadge size="sm" color="info" variant="subtle" :icon="MESSAGE_STATUS.in_progress.icon">{{ c.progressCount }}</UBadge>
+                </UTooltip>
+                <UTooltip v-if="c.testingCount" :text="`${c.testingCount} sedang dites`">
+                  <UBadge size="sm" color="secondary" variant="subtle" :icon="MESSAGE_STATUS.testing.icon">{{ c.testingCount }}</UBadge>
+                </UTooltip>
+                <UTooltip :text="`${c.openCount} pesan belum selesai`">
+                  <UBadge size="sm" color="warning" variant="outline">{{ c.openCount }}</UBadge>
+                </UTooltip>
+              </template>
               <UBadge v-if="c.unreadCount" size="sm" color="primary">{{ c.unreadCount }}</UBadge>
             </div>
           </div>
         </div>
       </button>
+      </UContextMenu>
 
       <div v-if="loadingMore" class="p-3 text-center text-muted text-xs">Memuat…</div>
     </div>
     <NewChatModal v-model:open="newChatOpen" @created="onCreated" />
+    <DeleteConversationModal v-model:open="deleteOpen" :conversation="deleteTarget" @deleted="removeItem" />
   </div>
 </template>

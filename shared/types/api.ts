@@ -13,6 +13,9 @@ export interface ConversationSummary {
   lastMessageDirection: 'in' | 'out' | null
   /** Jumlah pesan masuk belum selesai. `status` = openCount > 0 ? 'open' : 'resolved'. */
   openCount: number
+  /** Bagian dari openCount yang sedang dikerjakan / sedang dites. */
+  progressCount: number
+  testingCount: number
   lastResolvedAt: string | null
   lastResolvedBy: { id: number; name: string } | null
 }
@@ -71,10 +74,19 @@ export interface ChatMessage {
   resolvedBy: { id: number; name: string } | null
   resolution: 'staff' | 'auto_import' | 'legacy' | null
   imported: boolean
+  /** Tahap kerja pesan masuk yang belum selesai. */
+  workStatus: 'in_progress' | 'testing' | null
+  workStatusAt: string | null
+  workStatusBy: { id: number; name: string } | null
 }
+
+/** Status pesan di dropdown. */
+export type MessageStatus = 'open' | 'in_progress' | 'testing' | 'resolved'
 
 export interface ResolveResponse {
   messageIds: number[]
+  /** Hanya dari endpoint status: pesan yang dilewati karena diselesaikan staff lain. */
+  skipped?: number
   conversation: ConversationDetail
 }
 

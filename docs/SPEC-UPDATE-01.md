@@ -190,6 +190,22 @@ Ada juga fungsi `recountOpen(conversationId)` (hitung ulang dari tabel `messages
 
 ---
 
+### B.10 Tambahan (milestone 8.1)
+
+- **Menu bubble:** klik kanan (PC), tekan lama (HP dan PC, 0,5 detik dengan mouse). Isinya status pesan,
+  "Selesaikan sampai sini", Balas, Salin teks, Pilih beberapa pesan.
+- **Status pesan (dropdown):** Belum selesai · Sedang dikerjakan · Sedang dites · Selesai. Dikerjakan/dites
+  tetap dihitung belum selesai (`open_count`), dengan subtotal `conversations.progress_count` / `testing_count`.
+  Kolom `messages.work_status` (`in_progress`|`testing`), `work_status_at`, `work_status_by_user_id`.
+  Menyelesaikan pesan mengosongkan `work_status`. Mengembalikan pesan yang sudah selesai mengikuti aturan
+  batalkan (penyelesai atau admin); di mode pilih banyak pesan yang tidak boleh diubah dilewati (`skipped`).
+- **Pilih banyak:** pilih pesan lalu Selesaikan / ubah status / salin sekaligus.
+  `POST /api/conversations/:id/status` body `{ messageIds, status }`.
+- **Hapus percakapan (admin):** menu "⋮" di header chat atau klik kanan di inbox, dengan konfirmasi.
+  Menghapus pesan, lampiran (termasuk file di disk), dan catatan dari SupportChat saja; chat di WhatsApp
+  tidak terhapus, dan pesan baru membuat percakapan baru. `DELETE /api/conversations/:id`, event SSE
+  `conversation.deleted`.
+
 ## C. Sinkron riwayat dari WhatsApp
 
 ### C.1 Tujuan

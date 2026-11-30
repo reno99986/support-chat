@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onKeyStroke } from '@vueuse/core'
-import type { ChatMessage, ConversationDetail, MessageListResponse, ResolveResponse } from '#shared/types/api'
+import type { ChatMessage, ConversationDetail, MessageListResponse, MessageStatus, ResolveResponse } from '#shared/types/api'
 
 const props = defineProps<{ conversationId: number }>()
 const emit = defineEmits<{ back: [] }>()
@@ -220,6 +220,19 @@ realtime.on('conversation.updated', async (d: { conversationId: number }) => {
   conversation.value = detail
   await markRead()
 })
+// --- hapus percakapan -------------------------------------------------------------------------------
+const deleteOpen = ref(false)
+let deletedHere = false
+function onDeleted() {
+  deletedHere = true
+  emit('back')
+}
+realtime.on('conversation.deleted', (d: { conversationId: number }) => {
+  // Event SSE bisa tiba sebelum respons DELETE kita sendiri (modal masih terbuka).
+  if (d.conversationId !== props.conversationId || deletedHere || deleteOpen.value) return
+  toast.add({ title: 'Percakapan ini dihapus oleh admin', color: 'info' })
+  emit('back')
+})
 realtime.on('reconnect', () => {
   if (!loading.value) refreshLatest()
 })
@@ -236,12 +249,19 @@ async function onSent(message: ChatMessage) {
 // --- resolve per pesan ------------------------------------------------------------------------------
 const errorOf = (err: unknown) => (err as { data?: { message?: string } }).data?.message ?? 'Coba lagi.'
 
-async function applyResolve(req: Promise<ResolveResponse>, done: (n: number) => string | null) {
+async function applyResolve(req: Promise<ResolveResponse>, done: (n: number) => string | null, quiet = false) {
   try {
     const res = await req
     conversation.value = res.conversation
     if (res.messageIds.length) queueMessages(res.messageIds)
-    const msg = done(res.messageIds.length)
+    if (res.skipped) {
+      toast.add({
+        title: `${res.skipped} pesan dilewati`,
+        description: 'Pesan itu diselesaikan staff lain. Hanya penyelesainya atau admin yang bisa mengubahnya.',
+        color: 'warning',
+      })
+    }
+    const msg = quiet ? null : done(res.messageIds.length)
     if (msg) toast.add({ title: msg, color: 'success', duration: 2000 })
   } catch (err) {
     toast.add({ title: 'Gagal mengubah status pesan', description: errorOf(err), color: 'error' })
@@ -255,8 +275,15 @@ function resolveOne(m: ChatMessage, scope: 'single' | 'until_here') {
   )
 }
 
-function unresolveOne(m: ChatMessage) {
-  return applyResolve($fetch<ResolveResponse>(`/api/messages/${m.id}/resolve`, { method: 'DELETE' }), () => null)
+function postStatus(ids: number[], status: MessageStatus) {
+  return applyResolve(
+    $fetch<ResolveResponse>(`${base.value}/status`, { method: 'POST', body: { messageIds: ids, status } }),
+    () => null,
+    true,
+  )
+}
+function setStatusOne(m: ChatMessage, status: MessageStatus) {
+  return postStatus([m.id], status)
 }
 
 async function resolveAllOpen() {
@@ -295,17 +322,27 @@ function selectAllOpen() {
     items.value.filter((m) => m.direction === 'in' && !m.isRevoked && !m.resolvedAt).map((m) => m.id),
   )
 }
-async function resolveSelected() {
-  const ids = selectedOpen.value.map((m) => m.id)
+/** Pesan terpilih yang punya status (pesan masuk, tidak dihapus). */
+const selectedStatusable = computed(() => selectedMessages.value.filter((m) => m.direction === 'in' && !m.isRevoked))
+async function setSelectedStatus(status: MessageStatus) {
+  const ids = (status === 'resolved' ? selectedOpen.value : selectedStatusable.value).map((m) => m.id)
   if (!ids.length) return
   resolving.value = true
   await applyResolve(
-    $fetch<ResolveResponse>(`${base.value}/resolve`, { method: 'POST', body: { messageIds: ids } }),
-    (n) => (n ? `${n} pesan diselesaikan` : 'Pesan sudah selesai'),
+    $fetch<ResolveResponse>(`${base.value}/status`, { method: 'POST', body: { messageIds: ids, status } }),
+    (n) => (n ? `${n} pesan → ${MESSAGE_STATUS[status].label.toLowerCase()}` : 'Status tidak berubah'),
   )
   resolving.value = false
   exitSelect()
 }
+const selectStatusMenu = computed(() => [
+  MESSAGE_STATUS_ORDER.map((s) => ({
+    label: MESSAGE_STATUS[s].label,
+    icon: MESSAGE_STATUS[s].icon,
+    color: MESSAGE_STATUS[s].color,
+    onSelect: () => setSelectedStatus(s),
+  })),
+])
 async function copySelected() {
   const lines = selectedMessages.value
     .filter((m) => m.body && !m.isRevoked)
@@ -431,16 +468,27 @@ onBeforeUnmount(() => clearTimeout(fetchTimer))
             :disabled="!selectedMessages.some((m) => m.body && !m.isRevoked)"
             @click="copySelected"
           />
-          <UButton
-            icon="i-lucide-check-check"
-            color="success"
-            size="sm"
-            :loading="resolving"
-            :disabled="!selectedOpen.length"
-            @click="resolveSelected"
-          >
-            <span class="hidden sm:inline">Selesaikan</span><template v-if="selectedOpen.length">&nbsp;({{ selectedOpen.length }})</template>
-          </UButton>
+          <UFieldGroup size="sm">
+            <UButton
+              icon="i-lucide-check-check"
+              color="success"
+              :loading="resolving"
+              :disabled="!selectedOpen.length"
+              @click="setSelectedStatus('resolved')"
+            >
+              <span class="hidden sm:inline">Selesaikan</span><template v-if="selectedOpen.length">&nbsp;({{ selectedOpen.length }})</template>
+            </UButton>
+            <UDropdownMenu :items="selectStatusMenu" :disabled="!selectedStatusable.length">
+              <UButton
+                color="success"
+                variant="subtle"
+                icon="i-lucide-chevron-down"
+                aria-label="Ubah status pesan terpilih"
+                title="Ubah status pesan terpilih"
+                :disabled="!selectedStatusable.length"
+              />
+            </UDropdownMenu>
+          </UFieldGroup>
         </template>
         <template v-else-if="conversation">
           <UAvatar
@@ -464,6 +512,19 @@ onBeforeUnmount(() => clearTimeout(fetchTimer))
             >
               {{ conversation.openCount }}<span class="hidden sm:inline">&nbsp;belum selesai</span>
             </UButton>
+            <UTooltip
+              v-if="conversation.progressCount || conversation.testingCount"
+              :text="`${conversation.progressCount} sedang dikerjakan · ${conversation.testingCount} sedang dites`"
+            >
+              <span class="hidden sm:flex items-center gap-2 text-xs shrink-0">
+                <span v-if="conversation.progressCount" class="flex items-center gap-0.5 text-info">
+                  <UIcon :name="MESSAGE_STATUS.in_progress.icon" class="size-3.5" />{{ conversation.progressCount }}
+                </span>
+                <span v-if="conversation.testingCount" class="flex items-center gap-0.5 text-secondary">
+                  <UIcon :name="MESSAGE_STATUS.testing.icon" class="size-3.5" />{{ conversation.testingCount }}
+                </span>
+              </span>
+            </UTooltip>
             <UButton
               icon="i-lucide-check-check"
               color="primary"
@@ -494,6 +555,12 @@ onBeforeUnmount(() => clearTimeout(fetchTimer))
             title="Info & catatan"
             @click="panelOpen = !panelOpen"
           />
+          <UDropdownMenu
+            v-if="user?.role === 'admin'"
+            :items="[[{ label: 'Hapus percakapan', icon: 'i-lucide-trash-2', color: 'error', onSelect: () => (deleteOpen = true) }]]"
+          >
+            <UButton icon="i-lucide-ellipsis-vertical" color="neutral" variant="ghost" size="sm" aria-label="Lainnya" title="Lainnya" />
+          </UDropdownMenu>
         </template>
       </div>
 
@@ -525,7 +592,7 @@ onBeforeUnmount(() => clearTimeout(fetchTimer))
               :selected="selectedIds.has(m.id)"
               @reply="replyTo = $event"
               @resolve="resolveOne"
-              @unresolve="unresolveOne"
+              @set-status="setStatusOne"
               @start-select="startSelect"
               @toggle-select="toggleSelect"
             />
@@ -550,5 +617,10 @@ onBeforeUnmount(() => clearTimeout(fetchTimer))
     >
       <ConversationPanel :conversation="conversation" @close="panelOpen = false" />
     </aside>
+    <DeleteConversationModal
+      v-model:open="deleteOpen"
+      :conversation="conversation ? { id: conversation.id, title: conversation.title } : null"
+      @deleted="onDeleted"
+    />
   </div>
 </template>

@@ -69,6 +69,9 @@ export const conversations = mysqlTable(
     autoReplySentAt: ts('auto_reply_sent_at'),
     /** Jumlah pesan masuk yang belum diselesaikan. `status` selalu diturunkan dari kolom ini. */
     openCount: int('open_count').notNull().default(0),
+    /** Bagian dari open_count yang sedang dikerjakan / sedang dites. */
+    progressCount: int('progress_count').notNull().default(0),
+    testingCount: int('testing_count').notNull().default(0),
     lastResolvedAt: ts('last_resolved_at'),
     lastResolvedByUserId: ref('last_resolved_by_user_id').references(() => users.id, {
       onDelete: 'set null',
@@ -81,6 +84,7 @@ export const conversations = mysqlTable(
 
 export const ACK_STATUSES = ['pending', 'sent', 'delivered', 'read', 'failed'] as const
 /** staff: diselesaikan staff · auto_import: aturan sinkron riwayat · legacy: migrasi data sebelum resolve per pesan */
+export const WORK_STATUSES = ['in_progress', 'testing'] as const
 export const RESOLUTIONS = ['staff', 'auto_import', 'legacy'] as const
 
 export const messages = mysqlTable(
@@ -108,6 +112,10 @@ export const messages = mysqlTable(
     resolvedByUserId: ref('resolved_by_user_id').references(() => users.id, { onDelete: 'set null' }),
     resolution: mysqlEnum('resolution', RESOLUTIONS),
     imported: boolean('imported').notNull().default(false),
+    /** Tahap kerja pesan yang belum selesai: sedang dikerjakan / sedang dites (tetap terhitung belum selesai). */
+    workStatus: mysqlEnum('work_status', WORK_STATUSES),
+    workStatusAt: ts('work_status_at'),
+    workStatusByUserId: ref('work_status_by_user_id').references(() => users.id, { onDelete: 'set null' }),
     createdAt: createdAt(),
   },
   (t) => [

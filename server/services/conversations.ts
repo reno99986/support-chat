@@ -12,6 +12,7 @@ import { alias } from 'drizzle-orm/mysql-core'
 import { attachments, contacts, conversations, messages, users } from '../db/schema'
 
 const resolver = alias(users, 'resolver')
+const worker = alias(users, 'worker')
 
 const PAGE_SIZE = 30
 const MESSAGE_PAGE_SIZE = 50
@@ -27,6 +28,8 @@ const summaryColumns = {
   lastMessagePreview: conversations.lastMessagePreview,
   lastMessageDirection: conversations.lastMessageDirection,
   openCount: conversations.openCount,
+  progressCount: conversations.progressCount,
+  testingCount: conversations.testingCount,
   lastResolvedAt: conversations.lastResolvedAt,
   lastResolvedById: resolver.id,
   lastResolvedByName: resolver.name,
@@ -58,6 +61,8 @@ function toSummary(row: SummaryRow): ConversationSummary {
     lastMessagePreview: row.lastMessagePreview ?? null,
     lastMessageDirection: row.lastMessageDirection ?? null,
     openCount: row.openCount ?? 0,
+    progressCount: row.progressCount ?? 0,
+    testingCount: row.testingCount ?? 0,
     lastResolvedAt: row.lastResolvedAt?.toISOString() ?? null,
     lastResolvedBy:
       row.lastResolvedById && row.lastResolvedByName ? { id: row.lastResolvedById, name: row.lastResolvedByName } : null,
@@ -203,10 +208,11 @@ export async function listMessages(
   }
 
   const rows = await db
-    .select({ m: messages, userName: users.name, resolverName: resolver.name })
+    .select({ m: messages, userName: users.name, resolverName: resolver.name, workerName: worker.name })
     .from(messages)
     .leftJoin(users, eq(users.id, messages.userId))
     .leftJoin(resolver, eq(resolver.id, messages.resolvedByUserId))
+    .leftJoin(worker, eq(worker.id, messages.workStatusByUserId))
     .where(and(...where))
     .orderBy(desc(messages.waTimestamp), desc(messages.id))
     .limit(MESSAGE_PAGE_SIZE + 1)
@@ -233,7 +239,7 @@ export async function listMessages(
   ])
   const quotedById = new Map(quoted.map((q) => [q.waMessageId!, q]))
 
-  const items: ChatMessage[] = page.map(({ m, userName, resolverName }) => {
+  const items: ChatMessage[] = page.map(({ m, userName, resolverName, workerName }) => {
     const q = m.quotedWaMessageId ? quotedById.get(m.quotedWaMessageId) : undefined
     return {
       id: m.id,
@@ -272,6 +278,10 @@ export async function listMessages(
       resolvedBy: m.resolvedByUserId && resolverName ? { id: m.resolvedByUserId, name: resolverName } : null,
       resolution: m.resolution,
       imported: m.imported,
+      workStatus: m.resolvedAt ? null : (m.workStatus ?? null),
+      workStatusAt: m.resolvedAt ? null : (m.workStatusAt?.toISOString() ?? null),
+      workStatusBy:
+        !m.resolvedAt && m.workStatusByUserId && workerName ? { id: m.workStatusByUserId, name: workerName } : null,
     }
   })
 

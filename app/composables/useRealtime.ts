@@ -15,6 +15,7 @@ const EVENTS = [
   'message.created',
   'message.updated',
   'conversation.updated',
+  'conversation.deleted',
   'presence',
   'wa.status',
   'settings.updated',

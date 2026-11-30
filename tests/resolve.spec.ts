@@ -5,7 +5,7 @@ import type { Db } from '../server/db/client'
 import { conversations, messages, users } from '../server/db/schema'
 import { listConversations } from '../server/services/conversations'
 import { ingestEvent, recordOutgoingMessage, type WebhookEnvelope } from '../server/services/ingest'
-import { resolveAll, resolveMessage, resolveMessages, unresolveMessage } from '../server/services/resolve'
+import { resolveAll, resolveMessage, setMessagesStatus, unresolveMessage } from '../server/services/resolve'
 import { hasTestDb, setupTestDb, truncateAll } from './helpers/db'
 
 const CUSTOMER = '6281111@c.us'
@@ -144,11 +144,44 @@ describe.skipIf(!hasTestDb)('resolve per pesan', () => {
       at: new Date(),
     })
     const ids = [(await msg('M1')).id, (await msg('M3')).id, out.id, (await msg('X1')).id, (await msg('M1')).id]
-    const res = await resolveMessages(db, { conversationId: c.id, messageIds: ids, userId: sari })
+    const res = await setMessagesStatus(db, { conversationId: c.id, messageIds: ids, status: 'resolved', user: { id: sari, role: 'staff' } })
     expect(res.messageIds.sort()).toEqual([(await msg('M1')).id, (await msg('M3')).id].sort())
     expect((await msg('M2')).resolvedAt).toBeNull()
     expect((await msg('X1')).resolvedAt).toBeNull()
     expect(await conv()).toMatchObject({ openCount: 1, status: 'open', lastResolvedByUserId: sari })
+  })
+
+  it('dropdown status: dikerjakan → dites → selesai → kembali belum selesai', async () => {
+    for (const id of ['S1', 'S2']) await ingestEvent(db, incoming(id), opts)
+    const c = await conv()
+    const s1 = (await msg('S1')).id
+    const s2 = (await msg('S2')).id
+    const set = (ids: number[], status: 'open' | 'in_progress' | 'testing' | 'resolved', user = { id: budi, role: 'staff' as const }) =>
+      setMessagesStatus(db, { conversationId: c.id, messageIds: ids, status, user })
+
+    await set([s1, s2], 'in_progress')
+    expect(await msg('S1')).toMatchObject({ workStatus: 'in_progress', workStatusByUserId: budi })
+    expect(await conv()).toMatchObject({ openCount: 2, progressCount: 2, testingCount: 0, status: 'open' })
+
+    await set([s1], 'testing', { id: sari, role: 'staff' })
+    expect(await msg('S1')).toMatchObject({ workStatus: 'testing', workStatusByUserId: sari })
+    expect(await conv()).toMatchObject({ progressCount: 1, testingCount: 1 })
+
+    await set([s1], 'resolved', { id: sari, role: 'staff' })
+    expect(await msg('S1')).toMatchObject({ resolvedByUserId: sari, workStatus: null })
+    expect(await conv()).toMatchObject({ openCount: 1, progressCount: 1, testingCount: 0 })
+
+    // Staff lain tidak bisa membuka lagi pesan yang diselesaikan Sari; admin bisa.
+    const denied = await set([s1, s2], 'open')
+    expect(denied).toMatchObject({ skipped: 1, messageIds: [s2] })
+    expect((await msg('S1')).resolvedAt).not.toBeNull()
+    await set([s1], 'testing', { id: admin, role: 'admin' })
+    expect(await msg('S1')).toMatchObject({ resolvedAt: null, resolution: null, workStatus: 'testing' })
+    expect(await conv()).toMatchObject({ openCount: 2, progressCount: 0, testingCount: 1, status: 'open' })
+
+    // Resolve biasa ikut menghapus tahap kerja.
+    await resolveAll(db, { conversationId: c.id, userId: budi })
+    expect(await conv()).toMatchObject({ openCount: 0, progressCount: 0, testingCount: 0, status: 'resolved' })
   })
 
   it('resolve-all dan dua staff bersamaan tetap konsisten', async () => {

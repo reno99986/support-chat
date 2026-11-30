@@ -6,6 +6,7 @@ export type BusEvent =
   | { type: 'message.created'; conversationId: number; messageId: number; direction?: 'in' | 'out' }
   | { type: 'message.updated'; conversationId: number; messageId: number; direction?: 'in' | 'out' }
   | { type: 'conversation.updated'; conversationId: number }
+  | { type: 'conversation.deleted'; conversationId: number }
   | { type: 'wa.status'; status: string; reason?: string }
   | { type: 'presence'; conversationId: number; users: PresenceUser[] }
   | { type: 'settings.updated'; features: Features; uploadMaxMb: number }

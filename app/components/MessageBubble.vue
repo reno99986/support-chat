@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { ChatMessage } from '#shared/types/api'
+import type { ChatMessage, MessageStatus } from '#shared/types/api'
 
 const props = defineProps<{
   message: ChatMessage
@@ -12,7 +12,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   reply: [message: ChatMessage]
   resolve: [message: ChatMessage, scope: 'single' | 'until_here']
-  unresolve: [message: ChatMessage]
+  setStatus: [message: ChatMessage, status: MessageStatus]
   /** Masuk mode pilih dengan pesan ini terpilih. */
   startSelect: [message: ChatMessage]
   toggleSelect: [message: ChatMessage]
@@ -21,34 +21,73 @@ const m = computed(() => props.message)
 const out = computed(() => m.value.direction === 'out')
 const { user } = useUserSession()
 
-// --- resolve per pesan ------------------------------------------------------------------------------
+// --- status per pesan (belum selesai / sedang dikerjakan / sedang dites / selesai) -------------------
 const resolvable = computed(() => !out.value && !m.value.isRevoked)
-const unresolved = computed(() => resolvable.value && !m.value.resolvedAt)
-const resolveItems = computed(() => [
-  {
-    label: props.isGroup ? 'Selesaikan sampai sini (pengirim ini)' : 'Selesaikan sampai sini',
-    icon: 'i-lucide-check-check',
-    onSelect: () => emit('resolve', m.value, 'until_here'),
-  },
-  { label: 'Selesaikan pesan ini saja', icon: 'i-lucide-check', onSelect: () => emit('resolve', m.value, 'single') },
-])
-const resolutionLabel = computed(() => {
-  const r = m.value
-  if (!r.resolvedAt || out.value || r.isRevoked) return null
-  if (r.resolution === 'auto_import') return 'Riwayat'
-  if (r.resolution === 'staff' && r.resolvedBy) return `Diselesaikan oleh ${r.resolvedBy.name} · ${formatTime(r.resolvedAt)}`
-  return 'Selesai'
-})
-const canUndo = computed(
+const status = computed<MessageStatus | null>(() =>
+  !resolvable.value ? null : m.value.resolvedAt ? 'resolved' : (m.value.workStatus ?? 'open'),
+)
+const unresolved = computed(() => status.value !== null && status.value !== 'resolved')
+const meta = computed(() => (status.value ? MESSAGE_STATUS[status.value] : null))
+
+/** Pesan yang diselesaikan staff lain hanya bisa dibuka lagi oleh penyelesainya atau admin. */
+const canReopen = computed(
   () => !m.value.resolvedBy || m.value.resolvedBy.id === user.value?.id || user.value?.role === 'admin',
 )
-/** Menu klik kanan (PC) / tekan lama (HP) di bubble. */
+const statusItems = computed(() =>
+  MESSAGE_STATUS_ORDER.map((s) => ({
+    label: MESSAGE_STATUS[s].label,
+    icon: MESSAGE_STATUS[s].icon,
+    color: MESSAGE_STATUS[s].color,
+    type: 'checkbox' as const,
+    checked: status.value === s,
+    disabled: status.value === 'resolved' && s !== 'resolved' && !canReopen.value,
+    onSelect: () => {
+      if (status.value !== s || (s !== 'open' && s !== 'resolved' && m.value.workStatusBy?.id !== user.value?.id))
+        emit('setStatus', m.value, s)
+    },
+  })),
+)
+const untilHereItem = computed(() =>
+  unresolved.value
+    ? [
+        {
+          label: props.isGroup ? 'Selesaikan sampai sini (pengirim ini)' : 'Selesaikan sampai sini',
+          icon: 'i-lucide-check-check',
+          onSelect: () => emit('resolve', m.value, 'until_here'),
+        },
+      ]
+    : [],
+)
+const statusMenu = computed(() => [
+  [{ label: 'Status pesan', type: 'label' as const }, ...statusItems.value],
+  ...(untilHereItem.value.length ? [untilHereItem.value] : []),
+])
+
+/** Label di bawah bubble: siapa yang menyelesaikan / sedang mengerjakan / sedang mengetes. */
+const statusLabel = computed(() => {
+  const r = m.value
+  if (status.value === 'resolved') {
+    if (!props.showResolution) return null
+    if (r.resolution === 'auto_import') return 'Riwayat'
+    if (r.resolution === 'staff' && r.resolvedBy) return `Diselesaikan oleh ${r.resolvedBy.name} · ${formatTime(r.resolvedAt!)}`
+    return 'Selesai'
+  }
+  if (status.value === 'in_progress' || status.value === 'testing') {
+    const who = r.workStatusBy ? ` oleh ${r.workStatusBy.name}` : ''
+    return `${MESSAGE_STATUS[status.value].label}${who}${r.workStatusAt ? ` · ${formatTime(r.workStatusAt)}` : ''}`
+  }
+  return null
+})
+const statusTitle = computed(() => {
+  const at = status.value === 'resolved' ? m.value.resolvedAt : m.value.workStatusAt
+  return at ? new Date(at).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' }) : ''
+})
+
+/** Menu klik kanan (PC) / tekan lama (HP & PC) di bubble. */
 const toast = useToast()
 const menuItems = computed(() => {
-  const groups: { label: string; icon: string; color?: 'success'; onSelect: () => void }[][] = []
-  if (unresolved.value) groups.push(resolveItems.value.map((i) => ({ ...i, color: 'success' as const })))
-  else if (resolutionLabel.value && canUndo.value)
-    groups.push([{ label: 'Batalkan selesai', icon: 'i-lucide-undo-2', onSelect: () => emit('unresolve', m.value) }])
+  const groups: Record<string, unknown>[][] = []
+  if (status.value) groups.push(...statusMenu.value)
   const misc: { label: string; icon: string; onSelect: () => void }[] = []
   if (m.value.waMessageId && !m.value.isRevoked)
     misc.push({ label: 'Balas', icon: 'i-lucide-reply', onSelect: () => emit('reply', m.value) })
@@ -110,11 +149,6 @@ async function copyText() {
     toast.add({ title: 'Gagal menyalin', color: 'error' })
   }
 }
-const resolvedTitle = computed(() =>
-  m.value.resolvedAt
-    ? new Date(m.value.resolvedAt).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })
-    : '',
-)
 
 const sourceLabel = computed(() => {
   if (!out.value) return null
@@ -199,7 +233,7 @@ function previewFor(type: string) {
     <UContextMenu :items="menuItems" :disabled="selecting || !menuItems.length">
     <div
       class="relative max-w-full rounded-lg px-3 py-1.5 shadow-xs bubble-touch"
-      :class="[out ? 'bg-primary/15' : 'bg-elevated', unresolved ? 'border-l-3 border-warning' : '']"
+      :class="[out ? 'bg-primary/15' : 'bg-elevated', unresolved ? `border-l-3 ${meta?.border}` : '']"
       @pointerdown="onPointerDown"
       @pointermove="onPointerMove"
       @pointerup="cancelPress"
@@ -247,29 +281,18 @@ function previewFor(type: string) {
       </div>
     </div>
     </UContextMenu>
-    <div v-if="showResolution && resolutionLabel" :class="reactionList.length ? 'mt-3.5' : 'mt-0.5'">
-      <UDropdownMenu
-        v-if="canUndo"
-        :items="[{ label: 'Batalkan selesai', icon: 'i-lucide-undo-2', onSelect: () => emit('unresolve', m) }]"
-      >
+    <div v-if="statusLabel" :class="reactionList.length ? 'mt-3.5' : 'mt-0.5'">
+      <UDropdownMenu :items="statusMenu" :disabled="selecting">
         <button
           type="button"
           class="flex items-center gap-1 text-[11px] hover:underline"
-          :class="m.resolution === 'staff' ? 'text-success' : 'text-muted'"
-          :title="resolvedTitle"
+          :class="m.resolution === 'staff' || status !== 'resolved' ? meta?.text : 'text-muted'"
+          :title="statusTitle"
         >
-          <UIcon :name="m.resolution === 'auto_import' ? 'i-lucide-history' : 'i-lucide-circle-check'" class="size-3" />
-          {{ resolutionLabel }}
+          <UIcon :name="m.resolution === 'auto_import' ? 'i-lucide-history' : meta!.icon" class="size-3" />
+          {{ statusLabel }}
         </button>
       </UDropdownMenu>
-      <span
-        v-else
-        class="flex items-center gap-1 text-[11px]"
-        :class="m.resolution === 'staff' ? 'text-success' : 'text-muted'"
-        :title="resolvedTitle"
-      >
-        <UIcon name="i-lucide-circle-check" class="size-3" /> {{ resolutionLabel }}
-      </span>
     </div>
     </div>
     <UButton
@@ -282,15 +305,15 @@ function previewFor(type: string) {
       aria-label="Balas pesan ini"
       @click="emit('reply', m)"
     />
-    <UDropdownMenu v-if="!selecting && unresolved" :items="resolveItems">
+    <UDropdownMenu v-if="!selecting && unresolved" :items="statusMenu">
       <UButton
         class="opacity-0 group-hover:opacity-100 focus:opacity-100 data-[state=open]:opacity-100 [@media(hover:none)]:opacity-100"
-        icon="i-lucide-circle-check"
+        :icon="meta!.icon"
         size="xs"
-        color="success"
+        :color="meta!.color"
         variant="ghost"
-        aria-label="Selesaikan"
-        title="Selesaikan"
+        aria-label="Ubah status pesan"
+        title="Ubah status pesan"
       />
     </UDropdownMenu>
   </div>
