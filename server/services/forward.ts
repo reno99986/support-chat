@@ -8,6 +8,7 @@
  *
  * - Sekali per episode; kalau kirim gagal, dicoba sekali lagi di putaran berikutnya lalu berhenti.
  * - Episode > 24 jam diabaikan; `unread_since` tidak pernah di-backfill dari data lama.
+ * - Percakapan asal bisa dibatasi admin (`sourceChatIds`); kosong = semua percakapan.
  * - Grup tujuan ditandai `is_internal`: tidak memicu pengingat / auto-reply, disembunyikan dari inbox.
  */
 import { and, asc, eq, gte, inArray, isNull, lte, ne, sql } from 'drizzle-orm'
@@ -27,7 +28,10 @@ export const DEFAULT_FORWARD: ForwardSettings = {
   targetChatId: null,
   businessHoursOnly: false,
   maxPerRun: 5,
+  sourceChatIds: [],
 }
+/** Batas jumlah percakapan asal yang bisa dipilih. */
+export const MAX_SOURCES = 200
 /** Episode lebih tua dari ini tidak dikirimi pengingat (mis. data sebelum fitur aktif). */
 export const FORWARD_MAX_EPISODE_MS = 24 * 60 * 60 * 1000
 export const SNIPPETS_PER_CONVERSATION = 3
@@ -58,8 +62,12 @@ export async function getForwardSettings(db: Db): Promise<ForwardSettings> {
  * Simpan pengaturan. Grup tujuan harus percakapan grup yang ada (bukan di Sampah); grup itu ditandai
  * internal, dan tujuan lama dikembalikan jadi percakapan biasa.
  */
-export async function saveForwardSettings(db: Db, value: ForwardSettings): Promise<ForwardSettings> {
+export async function saveForwardSettings(db: Db, input: ForwardSettings): Promise<ForwardSettings> {
   const prev = await getForwardSettings(db)
+  // Grup tujuan tidak pernah jadi asal (pengingat tidak boleh memicu pengingat).
+  const sourceChatIds = [...new Set(input.sourceChatIds ?? [])].filter((id) => id !== input.targetChatId)
+  if (sourceChatIds.length > MAX_SOURCES) throw new ForwardError(400, `Maksimal ${MAX_SOURCES} percakapan asal`)
+  const value: ForwardSettings = { ...input, sourceChatIds }
   return db.transaction(async (tx) => {
     if (value.targetChatId) {
       const [target] = await tx
@@ -207,6 +215,8 @@ export async function runForward(deps: ForwardDeps): Promise<ForwardOutcome> {
         eq(conversations.status, 'open'),
         sql`${conversations.unreadCount} > 0`,
         ne(conversations.chatId, s.targetChatId),
+        // Percakapan asal dipilih admin: hanya itu yang memicu pengingat (kosong = semua).
+        s.sourceChatIds.length ? inArray(conversations.chatId, s.sourceChatIds) : undefined,
       ),
     )
     .orderBy(asc(conversations.unreadSince))

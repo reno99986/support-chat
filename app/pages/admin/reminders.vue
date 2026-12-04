@@ -24,6 +24,21 @@ const targetModel = computed({
   set: (v: string) => form.value && (form.value.targetChatId = v === 'none' ? null : v),
 })
 
+// Percakapan asal: kosong = semua percakapan.
+const sourceItems = computed(() =>
+  (data.value?.sources ?? [])
+    .filter((s) => s.chatId !== form.value?.targetChatId)
+    .map((s) => ({
+      label: s.title,
+      value: s.chatId,
+      icon: s.type === 'group' ? 'i-lucide-users' : 'i-lucide-user',
+    })),
+)
+const sourceModel = computed({
+  get: () => form.value?.sourceChatIds ?? [],
+  set: (v: string[]) => form.value && (form.value.sourceChatIds = v),
+})
+
 async function save() {
   if (!form.value) return
   saving.value = true
@@ -98,6 +113,25 @@ const fmt = (iso: string) => new Date(iso).toLocaleString('id-ID', { dateStyle: 
           <p v-if="!data.targets.length" class="text-xs text-muted -mt-2">
             Belum ada percakapan grup. Kirim satu pesan di grup tim supaya muncul di sini.
           </p>
+
+          <UFormField
+            label="Percakapan asal"
+            help="Hanya percakapan yang dipilih (grup atau chat pribadi) yang memicu pengingat. Kosongkan untuk semua percakapan."
+          >
+            <USelectMenu
+              v-model="sourceModel"
+              :items="sourceItems"
+              value-key="value"
+              multiple
+              placeholder="Semua percakapan"
+              :search-input="{ placeholder: 'Cari nama grup / kontak' }"
+              class="w-full"
+            />
+          </UFormField>
+          <div v-if="form.sourceChatIds.length" class="-mt-2 flex items-center gap-2 text-xs text-muted">
+            {{ form.sourceChatIds.length }} percakapan dipilih
+            <UButton size="xs" color="neutral" variant="link" @click="sourceModel = []">Kosongkan (semua)</UButton>
+          </div>
 
           <div class="grid gap-4 sm:grid-cols-2">
             <UFormField label="Jeda (menit)" help="Pesan belum dibuka/dibalas selama ini memicu pengingat.">

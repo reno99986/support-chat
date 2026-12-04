@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { bus } from '../../services/bus'
-import { ForwardError, getForwardSettings, saveForwardSettings } from '../../services/forward'
+import { ForwardError, MAX_SOURCES, getForwardSettings, saveForwardSettings } from '../../services/forward'
 
 const bodySchema = z.object({
   enabled: z.boolean(),
@@ -8,6 +8,7 @@ const bodySchema = z.object({
   targetChatId: z.string().regex(/@g\.us$/, 'Tujuan harus grup WhatsApp').max(191).nullable(),
   businessHoursOnly: z.boolean(),
   maxPerRun: z.number().int().min(1).max(20),
+  sourceChatIds: z.array(z.string().min(1).max(191)).max(MAX_SOURCES).default([]),
 })
 
 /** Simpan pengaturan pengingat (admin). Grup tujuan otomatis ditandai internal. */

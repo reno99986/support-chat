@@ -302,6 +302,8 @@ export interface ForwardSettings {
   businessHoursOnly: boolean
   /** Maks percakapan yang dirinci per pesan pengingat. */
   maxPerRun: number
+  /** Percakapan asal (chat ID grup/pribadi) yang boleh memicu pengingat. Kosong = semua percakapan. */
+  sourceChatIds: string[]
 }
 
 export interface ForwardTargetOption {
@@ -311,9 +313,18 @@ export interface ForwardTargetOption {
   isInternal: boolean
 }
 
+export interface ForwardSourceOption {
+  conversationId: number
+  chatId: string
+  title: string
+  type: 'individual' | 'group'
+}
+
 export interface ForwardAdminResponse {
   settings: ForwardSettings
   targets: ForwardTargetOption[]
+  /** Pilihan percakapan asal (bukan internal, bukan di Sampah) + yang sudah terpilih. */
+  sources: ForwardSourceOption[]
   /** NUXT_PUBLIC_APP_URL terisi (link ke percakapan). */
   appUrlConfigured: boolean
   recent: { id: number; conversationId: number; conversationTitle: string; status: 'sent' | 'failed' | 'skipped'; error: string | null; at: string }[]

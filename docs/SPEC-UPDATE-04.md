@@ -13,7 +13,7 @@ Kalau pesan masuk di sebuah percakapan belum dibuka atau dibalas siapa pun selam
 
 | # | Keputusan |
 |---|---|
-| 1 | Semua percakapan; bisa dimatikan per percakapan (panel Info → "Pengingat ke grup") |
+| 1 | Semua percakapan, atau hanya **percakapan asal** yang dipilih admin (`settings.forward.sourceChatIds`, grup maupun pribadi; kosong = semua). Bisa juga dimatikan per percakapan (panel Info → "Pengingat ke grup") |
 | 2 | Satu grup tujuan global (`settings.forward.targetChatId`) |
 | 3 | Sekali per episode; tidak kirim ulang kalau masih belum dibuka |
 | 4 | 24 jam; opsi "Hanya di jam kerja" memakai `business_hours` |
@@ -40,7 +40,8 @@ Worker berjalan tiap 60 detik, dengan putaran pertama 30 detik setelah start. Ti
    - tidak di Sampah;
    - `forward_mode = 'default'` dan bukan percakapan internal;
    - status open dan `unread_count` > 0;
-   - bukan grup tujuan itu sendiri.
+   - bukan grup tujuan itu sendiri;
+   - kalau `sourceChatIds` diisi: `chat_id` termasuk di daftar itu.
 3. Kalau WhatsApp belum `ready` (status tersimpan, atau dicek langsung ke OpenWA), lewati tanpa menandai apa pun.
 4. Klaim tiap kandidat dengan `UPDATE … SET forwarded_at = now WHERE forwarded_at IS NULL`. Hanya yang berhasil diklaim yang dikirim.
 5. Kirim satu pesan digest: maksimal `maxPerRun` percakapan dirinci, sisanya ditulis "…dan N percakapan lain".
@@ -70,6 +71,7 @@ Grup yang dipilih sebagai tujuan otomatis ditandai `is_internal = 1`. Grup tujua
 Pengaturan ada di **Admin → Pengingat** (`/admin/reminders`):
 - toggle aktif (default **mati**);
 - pilihan grup tujuan, diambil dari percakapan grup yang ada;
+- **percakapan asal** (pilih banyak, grup atau chat pribadi, bisa dicari). Kosong = semua percakapan. Grup tujuan otomatis dibuang dari daftar asal; maksimal 200;
 - jeda (menit) dan jumlah maksimal percakapan per pesan;
 - opsi "Hanya di jam kerja";
 - tombol **Kirim tes**;

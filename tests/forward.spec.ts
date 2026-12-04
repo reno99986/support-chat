@@ -107,7 +107,7 @@ describe.skipIf(!hasTestDb)('pengingat ke grup', () => {
     ready = true
     await ingestEvent(db, msgIn(TEAM, min(60), 'grup tim'), opts)
     await db.update(conversations).set({ title: 'Tim Support' }).where(eq(conversations.chatId, TEAM))
-    await saveForwardSettings(db, { enabled: true, delayMinutes: 5, targetChatId: TEAM, businessHoursOnly: false, maxPerRun: 5 })
+    await saveForwardSettings(db, { enabled: true, delayMinutes: 5, targetChatId: TEAM, businessHoursOnly: false, maxPerRun: 5, sourceChatIds: [] })
   })
 
   it('belum dibuka 5 menit → tepat 1 pengingat; dibuka sebelum 5 menit → tidak', async () => {
@@ -166,6 +166,22 @@ describe.skipIf(!hasTestDb)('pengingat ke grup', () => {
     await expect(saveForwardSettings(db, { ...(await getForwardSettings(db)), targetChatId: CUST })).rejects.toMatchObject({ statusCode: 400 })
   })
 
+  it('percakapan asal dipilih → hanya itu yang memicu; tujuan dibuang dari asal; kosong = semua', async () => {
+    const OTHER = '6289000@c.us'
+    await ingestEvent(db, msgIn(CUST, min(10)), opts)
+    await ingestEvent(db, msgIn(GROUP, min(10)), opts)
+    await ingestEvent(db, msgIn(OTHER, min(10)), opts)
+    const saved = await saveForwardSettings(db, { ...(await getForwardSettings(db)), sourceChatIds: [GROUP, OTHER, GROUP, TEAM] })
+    expect(saved.sourceChatIds).toEqual([GROUP, OTHER])
+    const res = await run()
+    expect(res).toMatchObject({ outcome: 'sent' })
+    expect([...(res as { conversationIds: number[] }).conversationIds].sort()).toEqual([(await conv(GROUP)).id, (await conv(OTHER)).id].sort())
+    expect((await conv(CUST)).forwardedAt).toBeNull()
+
+    await saveForwardSettings(db, { ...(await getForwardSettings(db)), sourceChatIds: [] })
+    expect(await run()).toMatchObject({ outcome: 'sent', conversationIds: [(await conv(CUST)).id] })
+  })
+
   it('WhatsApp belum siap → tidak ada yang ditandai; setelah siap → terkirim', async () => {
     await ingestEvent(db, msgIn(CUST, min(10)), opts)
     ready = false
@@ -204,7 +220,7 @@ describe.skipIf(!hasTestDb)('pengingat ke grup', () => {
     await ingestEvent(db, msgIn(CUST, min(10)), opts)
     expect(await run()).toEqual({ outcome: 'disabled' })
 
-    await saveForwardSettings(db, { enabled: true, delayMinutes: 5, targetChatId: TEAM, businessHoursOnly: false, maxPerRun: 5 })
+    await saveForwardSettings(db, { enabled: true, delayMinutes: 5, targetChatId: TEAM, businessHoursOnly: false, maxPerRun: 5, sourceChatIds: [] })
     send.mockRejectedValue(new Error('OpenWA 503'))
     expect(await run()).toMatchObject({ outcome: 'failed', error: 'OpenWA 503' })
     expect((await conv(CUST)).forwardedAt).toBeNull() // dilepas untuk 1 retry

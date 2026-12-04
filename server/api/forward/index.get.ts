@@ -1,4 +1,4 @@
-import { and, desc, eq } from 'drizzle-orm'
+import { and, desc, eq, inArray } from 'drizzle-orm'
 import type { ForwardAdminResponse } from '../../../shared/types/api'
 import { contacts, conversations, notificationForwards } from '../../db/schema'
 import { notDeleted } from '../../db/soft-delete'
@@ -8,6 +8,39 @@ import { getForwardSettings } from '../../services/forward'
 export default defineEventHandler(async (event): Promise<ForwardAdminResponse> => {
   await requireAdmin(event)
   const db = useDb()
+  const settings = await getForwardSettings(db)
+  // Pilihan percakapan asal: yang aktif terbaru + yang sudah terpilih (walau lama / di luar batas).
+  const sourceRows = await db
+    .select({
+      id: conversations.id,
+      chatId: conversations.chatId,
+      type: conversations.type,
+      title: conversations.title,
+      displayName: contacts.displayName,
+      pushName: contacts.pushName,
+      phone: contacts.phone,
+    })
+    .from(conversations)
+    .leftJoin(contacts, eq(contacts.id, conversations.contactId))
+    .where(and(notDeleted(conversations), eq(conversations.isInternal, false)))
+    .orderBy(desc(conversations.lastMessageAt))
+    .limit(500)
+  const selected = settings.sourceChatIds.length
+    ? await db
+        .select({
+          id: conversations.id,
+          chatId: conversations.chatId,
+          type: conversations.type,
+          title: conversations.title,
+          displayName: contacts.displayName,
+          pushName: contacts.pushName,
+          phone: contacts.phone,
+        })
+        .from(conversations)
+        .leftJoin(contacts, eq(contacts.id, conversations.contactId))
+        .where(inArray(conversations.chatId, settings.sourceChatIds))
+    : []
+  const sourceMap = new Map([...selected, ...sourceRows].map((r) => [r.chatId, r]))
   const groups = await db
     .select({ id: conversations.id, chatId: conversations.chatId, title: conversations.title, isInternal: conversations.isInternal })
     .from(conversations)
@@ -33,7 +66,14 @@ export default defineEventHandler(async (event): Promise<ForwardAdminResponse> =
     .orderBy(desc(notificationForwards.id))
     .limit(20)
   return {
-    settings: await getForwardSettings(db),
+    settings,
+    sources: [...sourceMap.values()].map((r) => ({
+      conversationId: r.id,
+      chatId: r.chatId,
+      type: r.type,
+      title:
+        (r.type === 'group' ? r.title : (r.displayName ?? r.pushName ?? (r.phone ? `+${r.phone}` : null) ?? r.title)) ?? r.chatId,
+    })),
     targets: groups.map((g) => ({ conversationId: g.id, chatId: g.chatId, title: g.title ?? g.chatId, isInternal: g.isInternal })),
     appUrlConfigured: !!useRuntimeConfig().public.appUrl,
     recent: recent.map((r) => ({
