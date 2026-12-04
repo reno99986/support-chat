@@ -1,4 +1,4 @@
-import { and, gt, sql } from 'drizzle-orm'
+import { and, eq, gt, sql } from 'drizzle-orm'
 import { notDeleted } from '../../db/soft-delete'
 import { conversations } from '../../db/schema'
 
@@ -8,6 +8,6 @@ export default defineEventHandler(async (event) => {
   const [row] = await useDb()
     .select({ n: sql<number>`COUNT(*)` })
     .from(conversations)
-    .where(and(gt(conversations.unreadCount, 0), notDeleted(conversations)))
+    .where(and(gt(conversations.unreadCount, 0), notDeleted(conversations), eq(conversations.isInternal, false)))
   return { conversations: Number(row?.n ?? 0) }
 })

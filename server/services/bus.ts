@@ -3,7 +3,8 @@ import type { Features, PresenceUser } from '../../shared/types/api'
 
 /** Event realtime yang dikirim ke browser lewat SSE (SPEC §6). */
 export type BusEvent =
-  | { type: 'message.created'; conversationId: number; messageId: number; direction?: 'in' | 'out' }
+  /** internal = grup internal (tujuan pengingat): tidak memicu notifikasi staff. */
+  | { type: 'message.created'; conversationId: number; messageId: number; direction?: 'in' | 'out'; internal?: boolean }
   | { type: 'message.updated'; conversationId: number; messageId: number; direction?: 'in' | 'out' }
   | { type: 'conversation.updated'; conversationId: number }
   /** Percakapan masuk Sampah (atau dihapus permanen). */

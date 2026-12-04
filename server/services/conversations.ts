@@ -37,6 +37,8 @@ const summaryColumns = {
     sql`, `,
   )}))`,
   lastResolvedAt: conversations.lastResolvedAt,
+  forwardMode: conversations.forwardMode,
+  isInternal: conversations.isInternal,
   lastResolvedById: resolver.id,
   lastResolvedByName: resolver.name,
   contactId: contacts.id,
@@ -77,6 +79,8 @@ function toSummary(row: SummaryRow): ConversationSummary {
     lastResolvedAt: row.lastResolvedAt?.toISOString() ?? null,
     lastResolvedBy:
       row.lastResolvedById && row.lastResolvedByName ? { id: row.lastResolvedById, name: row.lastResolvedByName } : null,
+    forwardMode: row.forwardMode ?? 'default',
+    isInternal: !!row.isInternal,
   }
 }
 
@@ -107,7 +111,8 @@ export async function listConversations(
   db: Db,
   params: { filter?: ConversationFilter; q?: string; cursor?: string },
 ): Promise<ConversationListResponse> {
-  const where: SQL[] = [notDeleted(conversations)]
+  // Grup internal (tujuan pengingat) hanya tampil di filter Internal.
+  const where: SQL[] = [notDeleted(conversations), eq(conversations.isInternal, params.filter === 'internal')]
   switch (params.filter) {
     case 'waiting':
       where.push(eq(conversations.status, 'open'), eq(conversations.lastMessageDirection, 'in'))
@@ -317,7 +322,8 @@ export async function listMessages(
 export async function markConversationRead(db: Db, id: number): Promise<boolean> {
   const [res] = await db
     .update(conversations)
-    .set({ unreadCount: 0 })
+    // Dibuka staff: episode pengingat berakhir.
+    .set({ unreadCount: 0, unreadSince: null, forwardedAt: null })
     .where(and(eq(conversations.id, id), notDeleted(conversations)))
   return res.affectedRows > 0
 }

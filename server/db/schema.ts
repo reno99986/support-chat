@@ -79,16 +79,30 @@ export const conversations = mysqlTable(
     /** Di Sampah sejak (soft delete). chat_id tetap unik, jadi pesan baru memulihkan percakapan ini. */
     deletedAt: ts('deleted_at'),
     deletedByUserId: ref('deleted_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+    /**
+     * Episode "belum dibaca" untuk pengingat (SPEC-UPDATE-04): diisi pesan masuk pertama sejak
+     * percakapan terakhir dibuka/dibalas, dikosongkan saat dibuka atau dibalas.
+     */
+    unreadSince: ts('unread_since'),
+    /** Pengingat episode ini sudah diklaim/dikirim. */
+    forwardedAt: ts('forwarded_at'),
+    /** 'off' = percakapan ini tidak pernah dikirimi pengingat. */
+    forwardMode: mysqlEnum('forward_mode', ['default', 'off']).notNull().default('default'),
+    /** Grup internal (tujuan pengingat): tidak memicu pengingat/auto-reply, disembunyikan dari inbox. */
+    isInternal: boolean('is_internal').notNull().default(false),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (t) => [
     index('conversations_status_last_idx').on(t.status, t.lastMessageAt),
     index('conversations_deleted_idx').on(t.deletedAt),
+    index('conversations_unread_since_idx').on(t.unreadSince),
   ],
 )
 
 export const ACK_STATUSES = ['pending', 'sent', 'delivered', 'read', 'failed'] as const
+/** forward = pengingat "belum dibalas" yang dikirim SupportChat ke grup internal. */
+export const MESSAGE_SOURCES = ['customer', 'staff', 'phone', 'auto_reply', 'forward'] as const
 /** staff: diselesaikan staff · ticket: lewat tiket · auto_import: aturan sinkron riwayat · legacy: migrasi data sebelum resolve per pesan */
 export const WORK_STATUSES = ['in_progress', 'testing'] as const
 export const RESOLUTIONS = ['staff', 'auto_import', 'legacy', 'ticket'] as const
@@ -102,7 +116,7 @@ export const messages = mysqlTable(
       .references(() => conversations.id, { onDelete: 'cascade' }),
     waMessageId: varchar('wa_message_id', { length: 191 }).unique(),
     direction: mysqlEnum('direction', ['in', 'out']).notNull(),
-    source: mysqlEnum('source', ['customer', 'staff', 'phone', 'auto_reply']).notNull(),
+    source: mysqlEnum('source', MESSAGE_SOURCES).notNull(),
     userId: ref('user_id').references(() => users.id, { onDelete: 'set null' }),
     senderWaId: varchar('sender_wa_id', { length: 191 }),
     senderName: varchar('sender_name', { length: 191 }),
@@ -230,6 +244,23 @@ export const ticketEvents = mysqlTable(
     createdAt: createdAt(),
   },
   (t) => [index('ticket_events_ticket_idx').on(t.ticketId, t.createdAt)],
+)
+
+/** Log pengingat yang dikirim/dicoba per percakapan (audit + batas retry). */
+export const notificationForwards = mysqlTable(
+  'notification_forwards',
+  {
+    id: id(),
+    conversationId: ref('conversation_id')
+      .notNull()
+      .references(() => conversations.id, { onDelete: 'cascade' }),
+    targetChatId: varchar('target_chat_id', { length: 191 }).notNull(),
+    status: mysqlEnum('status', ['sent', 'failed', 'skipped']).notNull(),
+    error: varchar('error', { length: 255 }),
+    waMessageId: varchar('wa_message_id', { length: 191 }),
+    createdAt: createdAt(),
+  },
+  (t) => [index('notification_forwards_conversation_idx').on(t.conversationId, t.createdAt)],
 )
 
 export const cannedResponses = mysqlTable('canned_responses', {

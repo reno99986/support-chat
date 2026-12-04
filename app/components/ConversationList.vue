@@ -16,6 +16,7 @@ const filters: { value: ConversationFilter; label: string }[] = [
   { value: 'unresolved', label: 'Belum selesai' },
   { value: 'resolved', label: 'Selesai' },
   { value: 'group', label: 'Grup' },
+  { value: 'internal', label: 'Internal' },
 ]
 
 const filter = ref<ConversationFilter>('all')
@@ -71,6 +72,7 @@ const realtime = useRealtime()
 const { user } = useUserSession()
 
 function matchesFilter(c: ConversationSummary) {
+  if (c.isInternal !== (filter.value === 'internal')) return false
   switch (filter.value) {
     case 'waiting':
       return c.status === 'open' && c.lastMessageDirection === 'in'

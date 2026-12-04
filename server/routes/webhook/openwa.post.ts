@@ -1,5 +1,6 @@
 import { eq } from 'drizzle-orm'
 import { webhookEvents } from '../../db/schema'
+import { describeDbError, retryDeadlock } from '../../lib/db-errors'
 import { hashIdempotencyKey, verifyOpenwaSignature } from '../../lib/hmac'
 import { bus } from '../../services/bus'
 import { ingestEvent, type WebhookEnvelope } from '../../services/ingest'
@@ -48,11 +49,13 @@ export default defineEventHandler(async (event) => {
   let result
   try {
     const { features } = await getPublicSettings(db)
-    result = await ingestEvent(db, envelope, { features })
+    // Webhook untuk percakapan yang sama bisa datang bersamaan dan saling deadlock: ulangi.
+    result = await retryDeadlock(() => ingestEvent(db, envelope, { features }))
   } catch (err) {
     // Lepas klaim supaya retry dari OpenWA diproses ulang.
     if (key) await db.delete(webhookEvents).where(eq(webhookEvents.idempotencyKey, key)).catch(() => {})
-    console.error('[webhook] gagal memproses', envelope.event, (err as Error).message)
+    // Jangan log pesan error Drizzle mentah: memuat SQL + params berisi isi pesan pelanggan.
+    console.error('[webhook] gagal memproses', envelope.event, describeDbError(err))
     throw createError({ statusCode: 500, message: 'Gagal memproses event' })
   }
 

@@ -157,6 +157,7 @@ const sourceLabel = computed(() => {
   if (!out.value) return null
   if (m.value.source === 'staff') return m.value.user?.name ?? 'Staff'
   if (m.value.source === 'auto_reply') return 'Auto-reply'
+  if (m.value.source === 'forward') return 'Pengingat SupportChat'
   return 'dari HP'
 })
 

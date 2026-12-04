@@ -22,6 +22,10 @@ export default defineNuxtConfig({
       session: '',
       webhookSecret: '',
     },
+    public: {
+      /** URL publik SupportChat untuk link di pesan pengingat, mis. https://support.inotive.my.id */
+      appUrl: '',
+    },
     session: {
       name: 'sc-session',
       maxAge: 60 * 60 * 24 * 7,

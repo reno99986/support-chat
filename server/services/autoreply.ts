@@ -9,6 +9,7 @@ import type { BusinessHours, Weekday } from '../../shared/types/api'
 import type { Db } from '../db/client'
 import { contacts, conversations } from '../db/schema'
 import { bus } from './bus'
+import { retryDeadlock } from '../lib/db-errors'
 import { recordOutgoingMessage } from './ingest'
 import type { OpenwaClient } from './openwa'
 import { getAdminSettings } from './settings'
@@ -81,26 +82,11 @@ export type AutoReplyOutcome =
   | 'disabled'
   | 'in_hours'
   | 'group'
+  | 'internal'
   | 'cooldown'
   | 'stale'
   | 'not_found'
   | 'failed'
-
-const isDeadlock = (err: unknown) =>
-  (err as { code?: string })?.code === 'ER_LOCK_DEADLOCK' ||
-  (err as { cause?: { code?: string } })?.cause?.code === 'ER_LOCK_DEADLOCK'
-
-/** Ulangi query yang kalah deadlock (InnoDB membatalkan salah satu transaksi yang berebut baris). */
-async function retryDeadlock<T>(fn: () => Promise<T>, attempts = 3): Promise<T> {
-  for (let i = 1; ; i++) {
-    try {
-      return await fn()
-    } catch (err) {
-      if (!isDeadlock(err) || i >= attempts) throw err
-      await new Promise((r) => setTimeout(r, 20 * i))
-    }
-  }
-}
 
 /** Dipanggil setelah pesan masuk tercatat. Tidak melempar error. */
 export async function maybeSendAutoReply(
@@ -120,6 +106,7 @@ export async function maybeSendAutoReply(
       chatId: conversations.chatId,
       type: conversations.type,
       sentAt: conversations.autoReplySentAt,
+      isInternal: conversations.isInternal,
       displayName: contacts.displayName,
       pushName: contacts.pushName,
     })
@@ -128,6 +115,7 @@ export async function maybeSendAutoReply(
     .where(eq(conversations.id, input.conversationId))
     .limit(1)
   if (!conv) return 'not_found'
+  if (conv.isInternal) return 'internal'
   if (conv.type === 'group' && !s.autoReply.includeGroups) return 'group'
 
   // Klaim atomik: hanya satu proses yang berhasil mengisi auto_reply_sent_at dalam satu cooldown.

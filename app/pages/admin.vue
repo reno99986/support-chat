@@ -4,6 +4,7 @@ const tabs = [
   { to: '/admin/templates', label: 'Template', icon: 'i-lucide-zap' },
   { to: '/admin/settings', label: 'Pengaturan', icon: 'i-lucide-sliders-horizontal' },
   { to: '/admin/whatsapp', label: 'WhatsApp', icon: 'i-lucide-smartphone' },
+  { to: '/admin/reminders', label: 'Pengingat', icon: 'i-lucide-bell-ring' },
 ]
 const route = useRoute()
 </script>

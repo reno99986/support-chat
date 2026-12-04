@@ -29,8 +29,9 @@ export function useInboxNotifier(opts: { selectedId: Ref<number | null>; select:
   realtime.on('reconnect', refreshUnread)
 
   // --- notifikasi pesan masuk ---
-  realtime.on('message.created', async (d: { conversationId: number; direction?: 'in' | 'out' }) => {
-    if (d.direction !== 'in' || !me.value?.features.notifications) return
+  realtime.on('message.created', async (d: { conversationId: number; direction?: 'in' | 'out'; internal?: boolean }) => {
+    // Obrolan di grup internal (tujuan pengingat) tidak dibunyikan.
+    if (d.direction !== 'in' || d.internal || !me.value?.features.notifications) return
     const looking = !document.hidden && opts.selectedId.value === d.conversationId
     if (looking) return
 

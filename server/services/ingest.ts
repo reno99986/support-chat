@@ -63,6 +63,12 @@ interface WaMessage {
 const IGNORED_KINDS = new Set(['status', 'channel', 'broadcast'])
 const ACK_RANK: Record<AckStatus, number> = { pending: 0, sent: 1, delivered: 2, read: 3, failed: -1 }
 
+/**
+ * Setelah ER_DUP_ENTRY, baris pemenang balapan dibaca ulang dengan locking read (`FOR UPDATE`).
+ * Consistent read biasa memakai snapshot REPEATABLE READ dari awal transaksi, sehingga baris yang
+ * baru di-commit transaksi lain tidak terlihat (penyebab `TypeError reading 'id'` saat respons
+ * send-text berpacu dengan echo `message.sent`).
+ */
 const isDupError = (err: unknown) =>
   (err as { code?: string; cause?: { code?: string } })?.code === 'ER_DUP_ENTRY' ||
   (err as { cause?: { code?: string } })?.cause?.code === 'ER_DUP_ENTRY'
@@ -123,7 +129,7 @@ export async function upsertContact(
     return res!.id
   } catch (err) {
     if (!isDupError(err)) throw err
-    const [row] = await tx.select({ id: contacts.id }).from(contacts).where(eq(contacts.waId, waId)).limit(1)
+    const [row] = await tx.select({ id: contacts.id }).from(contacts).where(eq(contacts.waId, waId)).for('update').limit(1)
     return row!.id
   }
 }
@@ -132,9 +138,14 @@ export async function findOrCreateConversation(
   tx: DbOrTx,
   chatId: string,
   values: Omit<typeof conversations.$inferInsert, 'chatId'>,
-): Promise<{ id: number; created: boolean; title: string | null; deletedAt: Date | null }> {
+): Promise<{ id: number; created: boolean; title: string | null; deletedAt: Date | null; isInternal: boolean }> {
   // Percakapan di Sampah tetap "memegang" chat_id-nya; pemanggil yang memutuskan memulihkan.
-  const cols = { id: conversations.id, title: conversations.title, deletedAt: conversations.deletedAt }
+  const cols = {
+    id: conversations.id,
+    title: conversations.title,
+    deletedAt: conversations.deletedAt,
+    isInternal: conversations.isInternal,
+  }
   const [existing] = await tx.select(cols).from(conversations).where(eq(conversations.chatId, chatId)).limit(1)
   if (existing) return { ...existing, created: false }
   try {
@@ -142,13 +153,14 @@ export async function findOrCreateConversation(
       .insert(conversations)
       .values({ chatId, ...values })
       .$returningId()
-    return { id: res!.id, created: true, title: values.title ?? null, deletedAt: null }
+    return { id: res!.id, created: true, title: values.title ?? null, deletedAt: null, isInternal: false }
   } catch (err) {
     if (!isDupError(err)) throw err
     const [row] = await tx
       .select(cols)
       .from(conversations)
       .where(eq(conversations.chatId, chatId))
+      .for('update')
       .limit(1)
     return { ...row!, created: false }
   }
@@ -177,18 +189,26 @@ async function insertMessageOnce(
       .select({ id: messages.id })
       .from(messages)
       .where(eq(messages.waMessageId, values.waMessageId))
+      .for('update')
       .limit(1)
     return { id: row!.id, created: false }
   }
 }
 
-/** Perbarui ringkasan percakapan, hanya kalau pesan ini lebih baru dari yang tercatat. */
+/**
+ * Perbarui ringkasan percakapan, hanya kalau pesan ini lebih baru dari yang tercatat.
+ *
+ * Episode pengingat (SPEC-UPDATE-04 §2): pesan masuk memulai episode (`unread_since`) kalau belum ada;
+ * balasan keluar yang lebih baru (staff / dari HP) mengakhirinya. Auto-reply dan pengingat sendiri
+ * (`replied: false`) bukan balasan: unread & episode tidak diubah.
+ */
 async function bumpConversation(
   tx: DbOrTx,
   conversationId: number,
-  msg: { at: Date; direction: 'in' | 'out'; preview: string },
+  msg: { at: Date; direction: 'in' | 'out'; preview: string; replied?: boolean; startEpisode?: boolean },
 ) {
   const newer = sql`(${conversations.lastMessageAt} IS NULL OR ${conversations.lastMessageAt} <= ${msg.at})`
+  const replied = msg.direction === 'out' && msg.replied !== false
   await tx
     .update(conversations)
     .set({
@@ -196,8 +216,17 @@ async function bumpConversation(
       lastMessagePreview: sql`IF(${newer}, ${msg.preview}, ${conversations.lastMessagePreview})`,
       lastMessageDirection: sql`IF(${newer}, ${msg.direction}, ${conversations.lastMessageDirection})`,
       ...(msg.direction === 'in'
-        ? { unreadCount: sql`${conversations.unreadCount} + 1` }
-        : { unreadCount: sql`IF(${newer}, 0, ${conversations.unreadCount})` }),
+        ? {
+            unreadCount: sql`${conversations.unreadCount} + 1`,
+            ...(msg.startEpisode ? { unreadSince: sql`COALESCE(${conversations.unreadSince}, ${msg.at})` } : {}),
+          }
+        : replied
+          ? {
+              unreadCount: sql`IF(${newer}, 0, ${conversations.unreadCount})`,
+              unreadSince: sql`IF(${newer}, NULL, ${conversations.unreadSince})`,
+              forwardedAt: sql`IF(${newer}, NULL, ${conversations.forwardedAt})`,
+            }
+          : {}),
     })
     .where(eq(conversations.id, conversationId))
   if (msg.direction === 'in') await recountOpen(tx, conversationId)
@@ -286,10 +315,17 @@ async function handleMessage(db: Db, data: WaMessage, opts: IngestOptions): Prom
           inlineBase64: data.media?.omitted ? undefined : str(data.media?.data),
         })
       }
-      await bumpConversation(tx, conv.id, { at, direction, preview: previewFor(type, body) })
-      events.push({ type: 'message.created', conversationId: conv.id, messageId: msg.id, direction })
+      // Grup internal (tujuan pengingat) tidak pernah memulai episode pengingat.
+      await bumpConversation(tx, conv.id, { at, direction, preview: previewFor(type, body), startEpisode: !conv.isInternal })
+      events.push({
+        type: 'message.created',
+        conversationId: conv.id,
+        messageId: msg.id,
+        direction,
+        ...(conv.isInternal ? { internal: true } : {}),
+      })
       events.push({ type: 'conversation.updated', conversationId: conv.id })
-      if (direction === 'in' && opts.features.auto_reply) {
+      if (direction === 'in' && opts.features.auto_reply && !conv.isInternal) {
         tasks.push({ type: 'autoReply', conversationId: conv.id, messageAt: at, senderName })
       }
     }
@@ -421,7 +457,7 @@ export async function recordOutgoingMessage(
   input: {
     conversationId: number
     waMessageId: string
-    source: 'staff' | 'auto_reply'
+    source: 'staff' | 'auto_reply' | 'forward'
     userId: number | null
     type: string
     body: string | null
@@ -447,6 +483,7 @@ export async function recordOutgoingMessage(
         at: input.at,
         direction: 'out',
         preview: previewFor(input.type, input.body),
+        replied: input.source === 'staff',
       })
     } else {
       // Echo menang balapan: ambil alih kepemilikan, tanpa menimpa source staff/auto_reply lain.

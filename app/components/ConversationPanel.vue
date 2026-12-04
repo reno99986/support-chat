@@ -11,6 +11,26 @@ const realtime = useRealtime()
 const notesEnabled = computed(() => !!me.value?.features.notes)
 const errorOf = (err: unknown) => (err as { data?: { message?: string } }).data?.message ?? 'Coba lagi.'
 
+// --- pengingat ke grup (SPEC-UPDATE-04) -----------------------------------------------------------
+const reminderOn = ref(props.conversation.forwardMode !== 'off')
+watch(
+  () => props.conversation.forwardMode,
+  (m) => (reminderOn.value = m !== 'off'),
+)
+const savingReminder = ref(false)
+async function setReminder(on: boolean) {
+  reminderOn.value = on
+  savingReminder.value = true
+  try {
+    await $fetch(`/api/conversations/${props.conversation.id}`, { method: 'PATCH', body: { forwardMode: on ? 'default' : 'off' } })
+  } catch (err) {
+    reminderOn.value = !on
+    toast.add({ title: 'Gagal menyimpan', description: errorOf(err), color: 'error' })
+  } finally {
+    savingReminder.value = false
+  }
+}
+
 // --- nama tampilan kontak -----------------------------------------------------------------------------
 const editingName = ref(false)
 const nameDraft = ref('')
@@ -144,6 +164,18 @@ realtime.on('reconnect', loadNotes)
             <UButton size="sm" color="neutral" variant="ghost" @click="editingName = false">Batal</UButton>
           </form>
         </template>
+
+        <div v-if="conversation.isInternal" class="text-xs text-muted flex items-start gap-1.5">
+          <UIcon name="i-lucide-bell-ring" class="size-4 shrink-0 text-primary" />
+          Grup internal: tujuan pengingat "belum dibalas". Tidak memicu pengingat atau auto-reply.
+        </div>
+        <div v-else class="flex items-start justify-between gap-3">
+          <div>
+            <div class="text-sm">Pengingat ke grup</div>
+            <p class="text-xs text-muted">Kirim pengingat ke grup tim kalau pesan di sini lama belum dibuka/dibalas.</p>
+          </div>
+          <USwitch :model-value="reminderOn" :loading="savingReminder" aria-label="Pengingat ke grup" @update:model-value="setReminder" />
+        </div>
       </section>
 
       <section v-if="notesEnabled" class="px-4 py-4 space-y-3">

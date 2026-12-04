@@ -169,6 +169,24 @@ describe.skipIf(!hasTestDb)('ingestEvent (database)', () => {
     expect(out[0]).toMatchObject({ source: 'staff', userId: u!.id })
   })
 
+  it('staff send and echo at the same time → no crash, one row (regression: TypeError reading id)', async () => {
+    await ingestEvent(db, received(), opts)
+    const [conv] = await db.select().from(conversations)
+    const [u] = await db.insert(users).values({ name: 'Sari', username: 'sari', passwordHash: 'x' }).$returningId()
+    for (let i = 0; i < 15; i++) {
+      const id = `true_RACE${i}`
+      const [a, b] = await Promise.all([
+        recordOutgoingMessage(db, { conversationId: conv!.id, waMessageId: id, source: 'staff', userId: u!.id, type: 'text', body: 'x', at: new Date() }),
+        ingestEvent(db, env('message.sent', { id, chatId: CUSTOMER, fromMe: true, body: 'x', timestamp: 1_790_000_400 + i }), opts),
+      ])
+      expect(a.id).toBeGreaterThan(0)
+      expect(b.handled).toBe(true)
+      const rows = await db.select().from(messages).where(eq(messages.waMessageId, id))
+      expect(rows).toHaveLength(1)
+      expect(rows[0]).toMatchObject({ source: 'staff', userId: u!.id })
+    }
+  })
+
   it('applies acks monotonically, revokes, edits and reactions', async () => {
     await ingestEvent(
       db,

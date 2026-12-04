@@ -1,4 +1,4 @@
-export type ConversationFilter = 'all' | 'waiting' | 'unresolved' | 'resolved' | 'group'
+export type ConversationFilter = 'all' | 'waiting' | 'unresolved' | 'resolved' | 'group' | 'internal'
 
 export interface ConversationSummary {
   id: number
@@ -20,6 +20,10 @@ export interface ConversationSummary {
   ticketCount: number
   lastResolvedAt: string | null
   lastResolvedBy: { id: number; name: string } | null
+  /** 'off' = tidak pernah dikirimi pengingat ke grup. */
+  forwardMode: 'default' | 'off'
+  /** Grup internal (tujuan pengingat): disembunyikan dari inbox kecuali filter Internal. */
+  isInternal: boolean
 }
 
 export interface ConversationListResponse {
@@ -61,7 +65,7 @@ export interface ChatMessage {
   id: number
   waMessageId: string | null
   direction: 'in' | 'out'
-  source: 'customer' | 'staff' | 'phone' | 'auto_reply'
+  source: 'customer' | 'staff' | 'phone' | 'auto_reply' | 'forward'
   user: { id: number; name: string } | null
   senderWaId: string | null
   senderName: string | null
@@ -284,4 +288,33 @@ export interface TrashMutationResponse {
   conversationId: number
   messageIds: number[]
   conversation: ConversationDetail | null
+}
+
+// --- pengingat ke grup (SPEC-UPDATE-04) -----------------------------------------------------------
+
+export interface ForwardSettings {
+  enabled: boolean
+  /** Pesan masuk yang belum dibuka/dibalas selama ini memicu pengingat. */
+  delayMinutes: number
+  /** Chat ID grup tujuan (…@g.us). */
+  targetChatId: string | null
+  /** Hanya kirim di jam kerja (`business_hours`). */
+  businessHoursOnly: boolean
+  /** Maks percakapan yang dirinci per pesan pengingat. */
+  maxPerRun: number
+}
+
+export interface ForwardTargetOption {
+  conversationId: number
+  chatId: string
+  title: string
+  isInternal: boolean
+}
+
+export interface ForwardAdminResponse {
+  settings: ForwardSettings
+  targets: ForwardTargetOption[]
+  /** NUXT_PUBLIC_APP_URL terisi (link ke percakapan). */
+  appUrlConfigured: boolean
+  recent: { id: number; conversationId: number; conversationTitle: string; status: 'sent' | 'failed' | 'skipped'; error: string | null; at: string }[]
 }
